@@ -48,6 +48,8 @@ struct VaryS
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
+/// Нормаль единичной длины. В узких фасках моделей она бывает нулевой, и деление на ноль засвечивает пол-экрана через Bloom.
+float3 Unit(float3 n) { float l = dot(n, n); return l > 1e-6 ? n / sqrt(l) : float3(0, 1, 0); }
 float Ign(float2 p) { return frac(52.9829189 * frac(dot(p, float2(.06711056, .00583715)))); }
 
 float3 ToWorld(AttrS i)
@@ -110,7 +112,7 @@ float4 Leaf(float3 p, float3 n, bool pin, out float k)
 void Clip(VaryS i)
 {
 #ifdef LEAVES
-    if (_S20Bare < .5 && i.a.w > .97) { float k; float3 n = normalize(i.n); float4 q = Leaf(i.w, n, PIN(i), k); if (k > .3 && q.w > abs(dot(n, normalize(GetWorldSpaceViewDir(i.w)))) * 1.45) discard; } // на краю кроны остаются отдельные листья
+    if (_S20Bare < .5 && i.a.w > .97) { float k; float3 n = Unit(i.n); float4 q = Leaf(i.w, n, PIN(i), k); if (k > .3 && q.w > abs(dot(n, normalize(GetWorldSpaceViewDir(i.w)))) * 1.45) discard; } // на краю кроны остаются отдельные листья
 #endif
 #ifdef HANDS
     if (Hole(i.m, _H0, _H1) || Hole(i.m, _H2, _H3) != (_Paint > .5)) discard; // _Paint: показать только то, что внутри второго отверстия
@@ -186,7 +188,7 @@ void Common(inout Surf s, VaryS i)
 
 Surf Material_(VaryS i, float face)
 {
-    Surf s; s.n = normalize(i.n) * face; s.emi = 0; s.ao = 1;
+    Surf s; s.n = Unit(i.n) * face; s.emi = 0; s.ao = 1;
 #ifdef VPBR
     s.alb = i.a.rgb * _Color.rgb; s.rough = i.b.x; s.metal = i.b.y; s.emi = s.alb * i.b.z * 4.8 * _Emit;
 #ifdef LEAVES
@@ -228,5 +230,5 @@ VaryS VertShadow(AttrS i)
 }
 half4 FragShadow(VaryS i) : SV_Target { return 0; }
 half4 FragDepth(VaryS i) : SV_Target { Clip(i); return i.cs.z; }
-void FragDepthNormals(VaryS i, bool front : SV_IsFrontFace, out half4 n : SV_Target0) { Clip(i); n = half4(normalize(i.n) * (front ? 1 : -1), 0); }
+void FragDepthNormals(VaryS i, bool front : SV_IsFrontFace, out half4 n : SV_Target0) { Clip(i); n = half4(Unit(i.n) * (front ? 1 : -1), 0); }
 #endif

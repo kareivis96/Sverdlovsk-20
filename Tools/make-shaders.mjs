@@ -31,7 +31,7 @@ half4 FragS(VaryS i) : SV_Target
     float3 gw = SAMPLE_TEXTURE2D(_WgtTex, sampler_WgtTex, guv).rgb, d1 = DET(gq * .27).rgb, d2 = DET(float2(gq.x * .8 + gq.y * .6, gq.y * .8 - gq.x * .6) * .12).rgb, d3 = DET(float2(gq.x * .6 - gq.y * .8, gq.y * .6 + gq.x * .8) * .62).rgb;
     float3 gk = float3(d1.r * .62 + d2.r * .38, d3.g * .7 + d1.g * .3, d3.b * .45 + d1.b * .55); float gd = dot(gw, (gk - float3(.52, .5, .5)) * float3(1.7, 2, .8) + .95) / max(.01, gw.r + gw.g + gw.b);
     // На крутых склонах дёрн сползает и видна глина
-    float3 N = normalize(i.n); float bare = smoothstep(.93, .85, N.y + (gk.g - .5) * .12) * (1 - gw.b);
+    float3 N = Unit(i.n); float bare = smoothstep(.93, .85, N.y + (gk.g - .5) * .12) * (1 - gw.b);
     Surf s; s.emi = 0; s.ao = 1; s.metal = 0; s.rough = .95; s.alb = lerp(SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, guv).rgb, float3(.2, .138, .08), bare * .8) * max(.15, lerp(gd, gk.g * 1.9, bare)) * (.86 + .28 * g1);
     // Опавшие листья
     float2 lc = gq * 2.3, li = floor(lc), h = frac(sin(float2(dot(li, float2(127.1, 311.7)), dot(li, float2(269.5, 183.3)))) * 43758.5453), lf = frac(lc) - .5 - (h - .5) * .6; float an = h.x * 6.3, lm = smoothstep(.62, .7, DET(gq * .017 + .2).a) * step(.35, h.y);
