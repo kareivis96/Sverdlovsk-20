@@ -27,7 +27,7 @@ half4 FragSprite(VF i) : SV_Target
 /// Лента между точками p и b.xyz. a.x — конец (0/1), a.y — сторона, a.z — ширина (меньше нуля: ровный цвет), a.w — яркость в конце.
 VF VertBeam(AF i)
 {
-    VF o; float3 A = TransformWorldToView(i.p), B = TransformWorldToView(i.b.xyz), v = lerp(A, B, i.a.x); float2 d = normalize(B.xy - A.xy + float2(1e-5, 0)); v.xy += float2(-d.y, d.x) * i.a.y * abs(i.a.z);
+    VF o; float3 A = TransformWorldToView(i.p), B = TransformWorldToView(i.b.xyz), v = lerp(A, B, i.a.x); float2 d = normalize(B.xy - A.xy + float2(1e-5, 0)); v.xy += float2(-d.y, d.x) * i.a.y * max(abs(i.a.z), -v.z * .0011); // вдали лента не тоньше пикселя
     o.cs = TransformWViewToHClip(v); o.c = i.c; o.uv = float4(i.a.x, i.a.y, lerp(1, i.a.w, i.a.x), step(i.a.z, 0)); o.w = i.p; return o;
 }
 half4 FragBeam(VF i) : SV_Target
@@ -57,15 +57,15 @@ half4 FragDisc(VF i) : SV_Target
     }
     return half4(c.rgb, saturate(c.a));
 }
-half4 FragShaft(VF i) : SV_Target { float s = .5 + .5 * sin(i.uv.x * 50 + sin(_S20Time * .7 + i.uv.x * 9) * 2), a = pow(saturate(1 - i.uv.y), 1.6) * (.18 + .2 * s) * _Open; return half4(_Color.rgb * a * 1.2, a); }
+half4 FragShaft(VF i) : SV_Target { float s = .5 + .5 * sin(i.uv.x * 50.26548 + sin(_S20Time * .7 + i.uv.x * 12.56637) * 2), a = pow(saturate(1 - i.uv.y), 1.6) * (.18 + .2 * s) * _Open; return half4(_Color.rgb * a * 1.2, a); }
 /// Дождь: отрезки в коробке, которая едет за игроком. p — случайное место, a.x — фаза, a.y — скорость.
 VF VertRain(AF i)
 {
-    VF o; float3 b = float3(44, 15, 44), q; q.xz = (frac((i.p.xz * b.xz - _S20P.xz) / b.xz) - .5) * b.xz + _S20P.xz; q.y = frac(i.a.x - _S20Time * i.a.y * 1.15) * b.y + i.p.y * .62; q.x += i.p.y * .06;
+    VF o; float3 b = float3(44, 15, 44), q; q.xz = (frac((i.p.xz * b.xz - _S20P.xz) / b.xz) - .5) * b.xz + _S20P.xz; q.y = frac(i.a.x - _S20Time * i.a.y * 1.15) * b.y + i.p.y * .62 + _S20P.y - 4; q.x += i.p.y * .06;
     o.w = q; o.cs = TransformWorldToHClip(q); o.c = float4(.7, .8, .85, lerp(.05, .34, i.p.y)); o.uv = 0; return o;
 }
 float4 _S20In, _S20InR;
-/// Над домом, в котором стоит игрок, дождь не рисуется: крыша там снята только для камеры.
+/// Внутри дома, в котором стоит игрок, дождь не рисуется.
 half4 FragRain(VF i) : SV_Target
 {
     float2 d = float2(i.w.x - _S20In.x, _S20In.y - i.w.z), q = abs(float2(d.x * _S20InR.x + d.y * _S20InR.y, d.y * _S20InR.x - d.x * _S20InR.y)) - _S20In.zw; clip(max(max(q.x, q.y), .5 - _S20InR.z)); return i.c;

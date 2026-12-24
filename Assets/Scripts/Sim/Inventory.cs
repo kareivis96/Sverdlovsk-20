@@ -8,6 +8,8 @@ namespace S20.Sim
     {
         public string uid; public readonly string id; public readonly ItemDef d;
         public int n = 1, x, y, r, mag; public string magId; public Grid grid; public bool hid;
+        /// <summary>Пустой рюкзак свёрнут и занимает 1 × 2 клетки.</summary>
+        public bool fold;
         public Item(string id, int n = 1)
         {
             this.id = id; this.n = n; d = Data.items[id]; uid = U.Uid();
@@ -15,8 +17,13 @@ namespace S20.Sim
         }
         public Item Copy() => (Item)MemberwiseClone();
         public Item Clone() { var o = Copy(); if (grid != null) o.grid = grid.Clone(); return o; }
-        public int W => r != 0 ? d.h : d.w;
-        public int H => r != 0 ? d.w : d.h;
+        /// <summary>Размер в клетках без поворота.</summary>
+        public int BW => fold ? 1 : d.w;
+        public int BH => fold ? 2 : d.h;
+        public int W => r != 0 ? BH : BW;
+        public int H => r != 0 ? BW : BH;
+        /// <summary>Свернуть можно только пустой рюкзак.</summary>
+        public bool CanFold => d.cat == "pack" && !fold && grid.items.Count == 0;
     }
 
     public sealed class Grid
@@ -29,13 +36,13 @@ namespace S20.Sim
         /// <summary>Предметы, на которые ляжет it, если положить его в эту клетку.</summary>
         public List<Item> Under(Item it, int x, int y, int r)
         {
-            int iw = r != 0 ? it.d.h : it.d.w, ih = r != 0 ? it.d.w : it.d.h; var l = new List<Item>();
+            int iw = r != 0 ? it.BH : it.BW, ih = r != 0 ? it.BW : it.BH; var l = new List<Item>();
             foreach (var o in items) if (o.uid != it.uid && x < o.x + o.W && x + iw > o.x && y < o.y + o.H && y + ih > o.y) l.Add(o);
             return l;
         }
         public bool Fits(Item it, int x, int y, int r)
         {
-            int iw = r != 0 ? it.d.h : it.d.w, ih = r != 0 ? it.d.w : it.d.h;
+            int iw = r != 0 ? it.BH : it.BW, ih = r != 0 ? it.BW : it.BH;
             if (x < 0 || y < 0 || x + iw > w || y + ih > h) return false;
             foreach (var o in items) { if (o.uid == it.uid) continue; if (x < o.x + o.W && x + iw > o.x && y < o.y + o.H && y + ih > o.y) return false; }
             return true;
@@ -43,7 +50,7 @@ namespace S20.Sim
         public Item At(int x, int y) { foreach (var o in items) if (x >= o.x && x < o.x + o.W && y >= o.y && y < o.y + o.H) return o; return null; }
         public bool FindSpot(Item it, out int sx, out int sy, out int sr)
         {
-            int turns = it.d.w == it.d.h ? 1 : 2;
+            int turns = it.BW == it.BH ? 1 : 2;
             for (int r = 0; r < turns; r++) for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (Fits(it, x, y, r)) { sx = x; sy = y; sr = r; return true; }
             sx = sy = sr = 0; return false;
         }

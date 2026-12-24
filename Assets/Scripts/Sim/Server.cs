@@ -98,7 +98,13 @@ namespace S20.Sim
                         if (c.from.c == "equip") { if (c.from.slot == "pack") return room.DropPack(me) ? Res.Ok() : Res.Err("Рюкзака нет"); var q = p.equip[c.from.slot]; if (q == null) return Res.Err("Слот пуст"); p.equip[c.from.slot] = null; q.r = 0; room.DropNear(me, q); return Res.Ok(); }
                         var g = p.GridOf(c.from.c, loot); var it = g?.Find(c.from.uid); if (it == null || it.hid) return Res.Err("Предмета уже нет"); g.Take(it.uid); room.DropNear(me, it); return Res.Ok();
                     }
-                case "use": { var it = p.GridOf(c.from.c, loot)?.Find(c.from.uid); return it != null && room.UseItem(me, it.id) ? Res.Ok() : Res.Err("Сейчас не применить"); }
+                case "use":
+                    {
+                        // Применить можно и то, что лежит в открытом ящике или у тела: перекладывать к себе не нужно
+                        var g = p.GridOf(c.from.c, loot); var it = g?.Find(c.from.uid); if (it == null) return Res.Err("Предмета уже нет"); if (it.hid) return Res.Err("Сначала осмотрите");
+                        return room.UseItem(me, it.id, it, g, c.from.c == "loot" ? loot : null) ? Res.Ok() : Res.Err("Сейчас не применить");
+                    }
+                case "fold": { var r = p.Fold(c.from, loot); if (r.ok && loot != null) loot.stamp++; return Saved(r); }
                 case "bind": p.quick[c.i] = c.id != null && Data.items.TryGetValue(c.id, out var bd) && (bd.cat == "med" || bd.cat == "food") ? c.id : null; return Saved(Res.Ok());
                 case "leave": if (me.summary == null && !bar) { me.dead = true; me.hp = 0; room.OnPlayerDeath(me, new Hurt { kind = "repeat" }); } ToBar(s); return Res.Ok();
                 case "suspend": if (!Alive(s)) return Res.Err("Вы не в рейде"); Back(s, SaveRaid(s)); return Res.Ok();

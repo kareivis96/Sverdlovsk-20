@@ -7,14 +7,14 @@ namespace S20.Sim
 {
     public sealed partial class RaidRoom : Room
     {
-        public const double EXIT_OPEN = 300, RAID_TIME = 1500, EXIT_HOLD = 6, USE_R = 2.3, REVEAL = 0.42;
+        public const double EXIT_OPEN = 300, RAID_TIME = 1500, EXIT_HOLD = 6, REVEAL = 0.42;
         public readonly double sight; public List<Exit> exits; public List<Anom> anoms; public List<Mark> marks = new List<Mark>(); public List<(double x, double y, double t)> pings = new List<(double, double, double)>();
         public bool exitsOpen; public int pathBudget; public Cont probe; double probeT, hootT; int warned;
 
         public RaidRoom(int seed) : this(MapGen.GenerateRaid(seed)) { }
         public RaidRoom(MapData m) : base(m)
         {
-            sight = m.weather == "fog" ? 18 : m.weather == "rain" ? 23 : m.weather == "night" ? 16 : 27;
+            sight = m.weather == "fog" ? 32 : m.weather == "rain" ? 46 : m.weather == "night" ? 26 : 62;
             exits = m.exits; foreach (var e in exits) e.id = Id(); anoms = m.anoms; foreach (var a in anoms) a.phase = rng.F() * 5;
             var lr = new Rng(unchecked((uint)(m.seed ^ 0x5bd1e995)));
             foreach (var c in m.conts) { var d = Data.containers[c.type]; conts.Add(Fill(new Cont { id = Id(), type = c.type, name = d.name, x = c.x, y = c.y, rot = c.rot, area = c.area }, Data.RollContainer(lr, c.type, c.tier), d.w, d.h)); }
@@ -35,7 +35,7 @@ namespace S20.Sim
             if (map.only == null && p.lost != null && rng.Chance(0.4))
             {
                 var A = rng.Pick(map.areas); var s = rng.Pick(A.spots); var n = Ai.Make(this, new Spawn { type = "double", x = s.x, y = s.y, roam = 12, area = A.key, gun = p.lost.gun, kit = p.lost });
-                int i = space.NearestFree(n.x, n.y); if (i >= 0) { var q = space.CellPt(i); n.x = q.x; n.y = q.y; } npcs.Add(n); p.lost = null;
+                int i = space.NearestFree(n.x, n.y); if (i >= 0) { var q = space.CellPt(i); n.x = q.x; n.y = q.y; Drop(n); } npcs.Add(n); p.lost = null;
             }
             foreach (var a in p.active)
             {
@@ -47,7 +47,8 @@ namespace S20.Sim
 
         public override void Noise(double x, double y, double R, Ent src) { Ai.HearNoise(this, x, y, R, src); pings.Add((x, y, t)); }
         protected override void OnNpcHurt(Npc n, Hurt o) => Ai.Hurt(this, n, o);
-        public override void Shoot(Ent e, ItemDef w, double yaw, double spread, double dmg, double pen) { base.Shoot(e, w, yaw, spread, dmg, pen); if (e is Npc) { pings.Add((e.x, e.y, t)); if (rng.Chance(0.2)) Ai.HearNoise(this, e.x, e.y, w.noise * 0.6, e); } }
+        protected override void Footfall(Player p, double R) => Ai.HearSteps(this, p, R);
+        public override void Shoot(Ent e, ItemDef w, double x, double y, double z, double yaw, double pitch, double spread, double dmg, double pen, double kickP = 0, double kickY = 0) { base.Shoot(e, w, x, y, z, yaw, pitch, spread, dmg, pen, kickP, kickY); if (e is Npc) { pings.Add((e.x, e.y, t)); if (rng.Chance(0.2)) Ai.HearNoise(this, e.x, e.y, w.noise * 0.5, e); } }
 
         protected override void Update(double dt)
         {
@@ -108,7 +109,8 @@ namespace S20.Sim
         void Extraction(Player p, double dt)
         {
             if (p.dead) return; var e = exits.Find(x => U.Dist(x, p) < x.r); if (e == null) { p.exit = null; return; }
-            string block = ExitBlock(e, p); p.exit = new ExitState { e = e, block = block, t = block != null ? 0 : (p.exit?.t ?? 0) + dt };
+            // Отсчёт идёт только после нажатия кнопки. Шаг из круга или надетый запрет его сбрасывают
+            string block = ExitBlock(e, p); bool on = block == null && p.exit != null && p.exit.e == e && p.exit.on; p.exit = new ExitState { e = e, block = block, on = on, t = on ? p.exit.t + dt : 0 };
             if (p.exit.t >= EXIT_HOLD) { p.gone = true; Finish(p, "out", e, null, 0); }
         }
         void Reveal(Player p, double dt)
@@ -119,17 +121,25 @@ namespace S20.Sim
         }
         void GiveNote(Player p, Cont c) { int i = c.note; c.note = -1; if (!p.p.notes.Contains(i)) { p.p.notes.Add(i); p.run.notes++; Emit(new Ev { t = "note", who = p.id, i = i, title = Data.notes[i].t }); } }
 
-        /// <summary>Ближайший объект, с которым можно взаимодействовать.</summary>
+        /// <summary>Кнопка взаимодействия в круге Окна: начинает выход или отменяет начатый.</summary>
+        Res Leave(Player p)
+        {
+            var x = p.exit; if (x == null || p.dead || p.gone) return new Res(); if (x.block != null) return Res.Err(ExitWhy(x.block, EXIT_OPEN - t));
+            x.on = !x.on; x.t = 0; Emit(new Ev { t = "exit", who = p.id, x = x.e.x, y = x.e.y, n = x.on ? 1 : 0 }); return Res.Ok();
+        }
+        public static string ExitWhy(string block, double left) => block == "nopack" ? "Окно узкое: пройдёте только без рюкзака" : block == "noarmor" ? "Окно не пропускает металл: снимите броню" : $"Окно откроется через {(int)Math.Ceiling(left) / 60}:{(int)Math.Ceiling(left) % 60:00}";
+
+        /// <summary>Объект, на который смотрит игрок.</summary>
         public override Near Nearest(Player p)
         {
-            Near b = null; double bd = USE_R;
-            foreach (var m in marks) { double d = U.Dist(m, p); if (d < bd) { bd = d - 0.4; b = new Near { kind = "mark", mark = m, label = Data.items[m.item].name }; } }
-            Cont bc = null; foreach (var c in conts) { double d = U.Dist(c, p); if (d < bd) { bd = d; bc = c; } }
-            return bc != null ? new Near { kind = "cont", cont = bc, label = bc.name, empty = bc.searched && bc.grid.items.Count == 0 } : b;
+            Mark bm = null; Cont bc = null; double best = double.PositiveInfinity;
+            foreach (var m in marks) { double k = Gaze(p, m, Ground(m.x, m.y) + 0.2, 0.3); if (k - 0.3 < best) { best = k - 0.3; bm = m; } }
+            foreach (var c in conts) { if (Math.Abs(c.x - p.x) > 4 || Math.Abs(c.y - p.y) > 4) continue; double h = Data.contSize.TryGetValue(c.type, out var z) ? z[2] : 0.3, k = Gaze(p, c, ZOf(c) + h * 0.6, h > 1 ? 0.45 : 0.3); if (k < best) { best = k; bc = c; } }
+            if (double.IsInfinity(best)) return null; return bc != null ? new Near { kind = "cont", cont = bc, label = bc.name, empty = bc.searched && bc.grid.items.Count == 0 } : new Near { kind = "mark", mark = bm, label = Data.items[bm.item].name };
         }
         public Res Interact(Player p)
         {
-            var n = Nearest(p); if (n == null) return new Res();
+            var n = Nearest(p); if (n == null) return Leave(p);
             if (n.kind == "mark") { if (Inv.Give(p.p.Bags(), n.mark.item, 1) > 0) return Res.Err("В рюкзаке нет места"); marks.Remove(n.mark); Emit(new Ev { t = "pickup", who = p.id, id = n.mark.item }); return Res.Ok(); }
             var c = n.cont;
             if (c.type == "art") { var it = c.grid.items.FirstOrDefault(); if (it != null && Inv.Give(p.p.Bags(), it.id, 1) > 0) return Res.Err("В рюкзаке нет места"); conts.Remove(c); if (it != null) Emit(new Ev { t = "pickup", who = p.id, id = it.id }); return Res.Ok(); }
@@ -150,22 +160,21 @@ namespace S20.Sim
         }
         void CreditKill(Player p, Npc n, Hurt o)
         {
-            var pr = p.p; double fame = n.d.fame; p.run.kills++; pr.kills++; p.run.fame += fame; var w = o.kind == "bullet" && pr.Armed(p.active) ? pr.equip[p.active].d : null; var a = pr.equip["armor"]?.d;
-            foreach (var d in new[] { w, a }) if (d != null) { var u = pr.AddFame("wear", d.cls, d.tier, fame); if (u != null) { p.run.ups.Add(u); Emit(new Ev { t = "up", who = p.id, up = u }); } }
+            var pr = p.p; p.run.kills++; pr.kills++;
             foreach (var q in pr.active) { var Q = Data.quests[q.id]; if (Q.type == "kill" && (Q.target != null ? Q.target == n.type : Q.faction == n.faction) && q.prog < Q.n) { q.prog++; Emit(new Ev { t = "quest", who = p.id, id = q.id, prog = q.prog, n = Q.n }); } }
-            Emit(new Ev { t = "kill", who = p.id, name = n.d.name, tier = n.d.tier, fame = fame });
+            Emit(new Ev { t = "kill", who = p.id, name = n.d.name, tier = n.d.tier });
         }
         public override void OnPlayerDeath(Player p, Hurt o)
         {
             var pr = p.p; double lostValue = Carried(pr); Strip(pr); p.open = null;
-            string by = o.kind == "infect" ? "заражение" : o.kind == "anom" ? "аномалия" : o.kind == "burn" ? "ожоги" : o.kind == "repeat" ? "Повтор" : (o.src as Npc)?.d.name ?? "неизвестно";
+            string by = o.kind == "infect" ? "заражение" : o.kind == "anom" ? "аномалия" : o.kind == "burn" ? "ожоги" : o.kind == "fall" ? "падение" : o.kind == "repeat" ? "Повтор" : (o.src as Npc)?.d.name ?? "неизвестно";
             Emit(new Ev { t = "playerdeath", who = p.id, x = p.x, y = p.y }); Finish(p, "dead", null, by, lostValue);
         }
         void Finish(Player p, string result, Exit exit, string by, double lostValue)
         {
             var pr = p.p; p.open = null; if (result == "out") { pr.outs++; foreach (var q in pr.active) if (Data.quests[q.id].type == "extract") q.prog++; }
             pr.RollOffers(rng); foreach (var b in pr.Bags()) foreach (var o in b.items) o.hid = false;
-            p.summary = new Summary { result = result, exit = exit?.name, by = by, time = t - p.enterT, kills = p.run.kills, fame = p.run.fame, ups = p.run.ups, notes = p.run.notes, gain = result == "out" ? Carried(pr) - p.entryValue : -lostValue };
+            p.summary = new Summary { result = result, exit = exit?.name, by = by, time = t - p.enterT, kills = p.run.kills, notes = p.run.notes, gain = result == "out" ? Carried(pr) - p.entryValue : -lostValue };
             Emit(new Ev { t = "finish", who = p.id, summary = p.summary });
         }
     }
@@ -182,7 +191,7 @@ namespace S20.Sim
         }
         public override Near Nearest(Player p)
         {
-            Act b = null; double bd = 2.2; foreach (var a in act) { double d = U.Dist(a, p); if (d < bd) { bd = d; b = a; } }
+            Act b = null; double best = double.PositiveInfinity; foreach (var a in act) { if (U.Dist(a, p) > 2.4 && U.Dist(a.At, p) > 2.4) continue; double k = Gaze(p, a.At, a.npc == null ? 1.1 : a.npc.sit ? 1.1 : 1.45, 0.6, 4.4); if (k < best) { best = k; b = a; } }
             return b == null ? null : new Near { kind = b.kind, act = b, label = b.label };
         }
         protected override void Update(double dt) { foreach (var p in players.Values) { p.hp = Math.Min(100, p.hp + 0.4); p.open = null; } }

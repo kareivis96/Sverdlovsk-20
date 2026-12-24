@@ -11,6 +11,8 @@ namespace S20.Sim
         public string id, @base, cat, slot, cls, name, desc, cal, grade;
         public int tier, w, h, stack, pellets, mag, quick, gw, gh;
         public double rpm, dmg, reload, spread, range, noise, speed, weight, price, dmgMul, pen, heal, dur, use, prot, anom, carry, rate, move;
+        /// <summary>Подброс ствола за выстрел, градусы.</summary>
+        public double recoil;
         public bool silent, seal;
         public Dictionary<string, double> buff;
         public string FullName => grade != null ? name + ", " + grade : name;
@@ -22,7 +24,7 @@ namespace S20.Sim
     {
         public string key, name, faction, outfit, loot, rig;
         public int tier;
-        public double hp, prot, speed, aim, react, turn, fame, sense, r, scale;
+        public double hp, prot, speed, aim, react, turn, sense, r, scale;
         public string[] guns;
         public bool boss, loop, crawl, cloak;
         public AtkDef atk;
@@ -70,6 +72,12 @@ namespace S20.Sim
         public static List<(string k, double w)> Weights(J j) { var o = new List<(string, double)>(); if (j != null) foreach (var e in j.obj) o.Add((e.k, e.v.num)); return o; }
         static List<(string, int)> Pairs(J j) { var o = new List<(string, int)>(); foreach (var e in j.arr) o.Add((e[0].str, (int)e[1].num)); return o; }
 
+        /// <summary>Таблицы оружия составлены для вида сверху. От первого лица бой идёт дальше и точнее, поэтому дальность, скорость пули и кучность пересчитываются.</summary>
+        static void FirstPerson(ItemDef d)
+        {
+            string c = d.cls; d.range = Math.Round(d.range * (c == "assault" ? 2.1 : c == "smg" ? 1.9 : c == "sniper" ? 2.6 : c == "shotgun" ? 1.3 : 1.7)); d.speed *= c == "sniper" ? 3 : 3.4; d.spread *= c == "shotgun" ? 0.62 : 0.6; d.noise *= 1.7;
+            double k = c == "assault" ? 0.95 : c == "smg" ? 0.6 : c == "pistol" ? 1.9 : c == "shotgun" ? 4.2 : d.rpm > 100 ? 2.4 : 5; string b = d.@base; k *= b == "aks74u" ? 1.12 : b == "m4" ? 0.84 : b == "ppsh" ? 1.05 : b == "mp5" ? 0.8 : b == "glock" ? 0.82 : b == "saiga" ? 0.9 : 1; d.recoil = Math.Round(k * (1.07 - d.tier * 0.07), 2);
+        }
         public static void Load(string json)
         {
             if (Ready) return;
@@ -90,7 +98,7 @@ namespace S20.Sim
                     silent = v.B("silent"), seal = v.B("seal"),
                 };
                 if (v.Has("buff")) { d.buff = new Dictionary<string, double>(); foreach (var b in v["buff"].obj) d.buff[b.k] = b.v.num; }
-                items[d.id] = d; itemList.Add(d);
+                if (d.cat == "weapon") FirstPerson(d); items[d.id] = d; itemList.Add(d);
                 if (!byCat.TryGetValue(d.cat, out var pool)) byCat[d.cat] = pool = new List<ItemDef>[7];
                 (pool[d.tier] ??= new List<ItemDef>()).Add(d);
             }
@@ -101,7 +109,7 @@ namespace S20.Sim
                 enemies[e.k] = new EnemyDef
                 {
                     key = e.k, name = v.S("name"), faction = v.S("faction"), outfit = v.S("outfit"), loot = v.S("loot"), rig = v.S("rig"), tier = v.I("tier"), hp = v.N("hp"), prot = v.N("prot"), speed = v.N("speed"),
-                    aim = v.N("aim"), react = v.N("react", 0.3), turn = v.N("turn"), fame = v.N("fame"), sense = v.N("sense", 27), r = v.N("r"), scale = v.N("scale", 1), guns = v.Strings("guns"),
+                    aim = v.N("aim"), react = v.N("react", 0.3), turn = v.N("turn"), sense = v.N("sense", 27), r = v.N("r"), scale = v.N("scale", 1), guns = v.Strings("guns"),
                     boss = v.B("boss"), loop = v.B("loop"), crawl = v.B("crawl"), cloak = v.B("cloak"),
                     atk = a == null ? null : new AtkDef { dmg = a.N("dmg"), range = a.N("range"), wind = a.N("wind"), cd = a.N("cd"), charge = a.N("charge"), burn = a.N("burn") },
                 };

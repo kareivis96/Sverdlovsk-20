@@ -1,4 +1,4 @@
-// Те же 12 проверок ядра, что в браузерной версии, и сверка карт с ней по контрольным числам.
+// Проверки ядра: карты, инвентарь, торговля, рейд целиком. Карты сверяются с браузерной версией по контрольным числам, движение нет: от первого лица оно другое.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -8,7 +8,7 @@ using S20.Sim;
 
 namespace S20.Tests
 {
-    public class SimTests
+    public partial class SimTests
     {
         public static string Root = "Assets";
         const double TICK = GameServer.TICK;
@@ -47,14 +47,12 @@ namespace S20.Tests
                 for (int i = 0; i < nums.Count; i++) Assert.AreEqual(e["nums"][i].num, nums[i], 1e-5, at + "число " + i);
                 Assert.AreEqual(e.S("weather"), m.weather); Assert.AreEqual(e.S("infected"), m.infected); Assert.AreEqual(e.S("rules"), string.Join("|", m.exits.Select(x => x.area + ":" + (x.rule ?? "null"))));
                 Assert.AreEqual(e.S("loot"), string.Join("|", room.conts.Take(40).Select(c => c.type + ":" + string.Join(",", c.grid.items.Select(i => i.id + "*" + i.n)))), at + "добыча"); Assert.AreEqual(e.S("foes"), string.Join("|", room.npcs.Select(n => n.type + n.gunId)), at + "враги");
-                room.npcs.Clear(); room.anoms.Clear(); int k = 0;
-                for (int t = 0; t < 420; t++)
-                {
-                    var i = pl.input; i.yaw = Math.Atan2(240 - pl.y, 240 - pl.x) + Math.Sin(t / 40.0) * 0.6; i.mx = t > 200 && t < 280 ? 1 : 0; i.my = 1; i.sprint = t > 60 && t < 190; if (t == 120 || t == 300) room.StartRoll(pl);
-                    room.Step(1.0 / 60); if (t % 20 == 19) foreach (double v in new[] { pl.x, pl.y, pl.stam, pl.face }) Assert.AreEqual(e["path"][k++].num, v, 1e-6, at + "движение, шаг " + t);
-                }
             }
         }
+        /// <summary>Переносит игрока на землю в точке.</summary>
+        public static void Place(Room room, Player me, double x, double y) { me.x = x; me.y = y; room.space.Resolve(me, 0.42); room.Drop(me); me.vx = me.vy = 0; }
+        /// <summary>Поворачивает взгляд игрока на точку.</summary>
+        public static void LookAt(Player me, double x, double y, double z) { me.yaw = me.input.yaw = Math.Atan2(y - me.y, x - me.x); var e = me.Eye; me.pitch = me.input.pitch = Math.Atan2(z - e.z, U.Dist(e.x, e.y, x, y)); }
         [Test] public void T01_Одинаковый_seed_даёт_одинаковую_карту()
         {
             string S(MapData m) => string.Join(";", m.props.Select(p => p.t + p.x + p.y + p.rot)) + string.Join(";", m.exits.Select(p => p.name + p.x + p.rule)) + string.Join(";", m.conts.Select(p => p.type + p.x + p.tier));
@@ -78,10 +76,10 @@ namespace S20.Tests
             Assert.IsFalse(p.Move(new Loc { c = "equip", slot = "pack" }, new Loc { c = "stash" }).ok); Inv.Give(p.stash, "pack_3"); var big = p.stash.items.Find(o => o.id == "pack_3");
             Assert.IsTrue(p.Move(new Loc { c = "stash", uid = big.uid }, new Loc { c = "equip", slot = "pack" }).ok); Assert.AreEqual("pack_3", p.equip["pack"].id); Assert.AreEqual(before, p.equip["pack"].grid.items.Count); Assert.IsTrue(p.stash.items.Any(o => o.id == "pack_1"));
         }
-        [Test] public void T04_Тир_открывается_узлом_предыдущего()
+        [Test] public void T04_Надеть_можно_любой_уровень_а_собрать_по_узлам()
         {
-            var p = Profile.Create(); Inv.Give(p.stash, "ak74_2"); var g = p.stash.items.Find(o => o.id == "ak74_2"); Res Wear() => p.Move(new Loc { c = "stash", uid = g.uid }, new Loc { c = "equip", slot = "w1" });
-            Assert.IsFalse(Wear().ok); p.AddFame("wear", "assault", 1, 140); Assert.IsTrue(Wear().ok);
+            var p = Profile.Create(); foreach (var (id, slot) in new[] { ("ak74_5", "w1"), ("combat_5", "armor"), ("science_4", "armor") }) { Inv.Give(p.stash, id); var it = p.stash.items.Find(o => o.id == id); Assert.IsTrue(p.Move(L("stash", it), new Loc { c = "equip", slot = slot }).ok, id); Assert.AreSame(it, p.equip[slot]); }
+            Assert.IsTrue(p.Node("pistol", 1).open); Assert.IsFalse(p.Node("pistol", 2).open); var u = p.AddFame("pistol", 1, 120); Assert.AreEqual("open", u?.kind); Assert.AreEqual(2, u.tier); Assert.IsTrue(p.Node("pistol", 2).open); Assert.IsNull(p.AddFame("smg", 3, 50), "закрытый узел не растёт");
         }
         static readonly List<(string, string, int)> NoSell = new List<(string, string, int)>(); static readonly List<(string, int)> NoBuy = new List<(string, int)>();
         [Test] public void T05_Сделка_целиком_или_никак()
@@ -112,19 +110,19 @@ namespace S20.Tests
             foreach (bool village in new[] { false, true })
             {
                 var g = new GameServer(new MemoryStore()); if (village) g.raidMap = s0 => MapGen.GenerateVillage(s0); var s = g.Join("bot"); Assert.IsTrue(g.Command("bot", new Cmd { t = "raid", seed = 4242 }).ok);
-                var room = (RaidRoom)s.room; var me = s.me; double maxMs = 0; var w = new System.Diagnostics.Stopwatch(); var foe = room.npcs.First(n => n.gun != null); me.x = foe.x - 7; me.y = foe.y; room.space.Resolve(me, 0.42);
+                var room = (RaidRoom)s.room; var me = s.me; double maxMs = 0; var w = new System.Diagnostics.Stopwatch(); var foe = room.npcs.First(n => n.gun != null); Place(room, me, foe.x - 7, foe.y);
                 for (int i = 0; i < 60 * 40; i++)
                 {
-                    Npc near = null; double bd = 40; foreach (var n in room.npcs) { double d = U.Dist(n, me); if (!n.dead && d < bd && room.space.Sees(me.x, me.y, n.x, n.y)) { bd = d; near = n; } }
-                    me.hp = 100; if (i % 600 == 0) Inv.Give(s.profile.equip["pack"].grid, "ammo9mm_1", 30); var q = g.Input("bot"); q.yaw = near != null ? Math.Atan2(near.y - me.y, near.x - me.x) : me.yaw + 0.02; q.fire = near != null; q.mx = 0; q.my = near != null ? 0 : 1; q.sprint = false;
+                    Npc near = null; double bd = 40; var eye = me.Eye; foreach (var n in room.npcs) { double d = U.Dist(n, me); if (!n.dead && d < bd && room.space.Clear(eye.x, eye.y, eye.z, n.x, n.y, n.Chest)) { bd = d; near = n; } }
+                    me.hp = 100; if (i % 600 == 0) Inv.Give(s.profile.equip["pack"].grid, "ammo9mm_1", 30); var q = g.Input("bot"); if (near != null) LookAt(me, near.x, near.y, near.Chest); else { q.yaw = me.yaw + 0.02; q.pitch = 0; } q.fire = near != null; q.mx = 0; q.my = near != null ? 0 : 1; q.sprint = false;
                     w.Restart(); g.Tick(TICK); if (i > 5) maxMs = Math.Max(maxMs, w.Elapsed.TotalMilliseconds);
                 }
                 Assert.Greater(me.run.kills, 0, "бот никого не убил"); Assert.IsTrue(room.npcs.Any(n => n.fireT < 60 && n.fireT != 9), "враги не стреляли"); Assert.Less(maxMs, 60, "слишком долгий шаг"); Assert.IsTrue(room.conts.Any(c => c.type == "body"));
                 var inp = g.Input("bot"); inp.fire = false; inp.mx = inp.my = 0; foreach (var n in room.npcs) n.dead = true; room.anoms.Clear();
                 // Обычный выход закрыт до пяти минут, выход со штрафом пускает сразу
-                var plain = room.exits.Find(e => e.rule == null); if (plain.infected) s.profile.equip["armor"] = new Item("science_1"); me.x = plain.x; me.y = plain.y; g.Tick(TICK); Assert.Less(room.t, RaidRoom.EXIT_OPEN); Assert.AreEqual("closed", me.exit.block);
-                var ex = room.exits.Find(e => e.rule == "nopack"); me.x = ex.x; me.y = ex.y; if (ex.infected) s.profile.equip["armor"] = new Item("science_1"); g.Tick(TICK); g.Tick(TICK); Assert.AreEqual("nopack", me.exit.block);
-                Assert.IsTrue(g.Command("bot", new Cmd { t = "drop", from = new Loc { c = "equip", slot = "pack" } }).ok); for (int i = 0; i < 60 * 7 && me.summary == null; i++) { me.hp = 100; g.Tick(TICK); }
+                var plain = room.exits.Find(e => e.rule == null); if (plain.infected) s.profile.equip["armor"] = new Item("science_1"); Place(room, me, plain.x, plain.y); g.Tick(TICK); Assert.Less(room.t, RaidRoom.EXIT_OPEN); Assert.AreEqual("closed", me.exit.block);
+                var ex = room.exits.Find(e => e.rule == "nopack"); Place(room, me, ex.x, ex.y); if (ex.infected) s.profile.equip["armor"] = new Item("science_1"); g.Tick(TICK); g.Tick(TICK); Assert.AreEqual("nopack", me.exit.block);
+                Assert.IsTrue(g.Command("bot", new Cmd { t = "drop", from = new Loc { c = "equip", slot = "pack" } }).ok); room.conts.Clear(); g.Tick(TICK); Assert.IsTrue(g.Command("bot", new Cmd { t = "interact" }).ok); for (int i = 0; i < 60 * 7 && me.summary == null; i++) { me.hp = 100; g.Tick(TICK); }
                 Assert.AreEqual("out", me.summary?.result); Assert.IsTrue(g.Command("bot", new Cmd { t = "leave" }).ok); Assert.AreEqual("bar", s.room.kind);
                 // Смерть: снаряжение теряется
                 g.Command("bot", new Cmd { t = "raid", seed = 5 }); s.room.Damage(s.me, 9999, new Hurt { kind = "burn" }); Assert.AreEqual("dead", s.me.summary.result); Assert.IsTrue(s.profile.equip.Values.All(x => x == null)); Assert.AreEqual(0, s.profile.pockets.items.Count); Assert.Greater(s.profile.stash.items.Count, 0);
@@ -185,15 +183,53 @@ namespace S20.Tests
         }
         [Test] public void T17_Сохранение_и_загрузка_профиля()
         {
-            var p = Profile.Create(); p.AddFame("wear", "assault", 1, 200); p.AddFame("craft", "pack", 1, 40); p.money = 4321.5; p.bench = 3; p.active.Add(new QuestState { id = "dogs", prog = 4 }); p.done["roll"] = 2; p.notes.Add(5); p.lost = new LostKit { gun = "ak74_2", armor = "combat_2" }; p.quick[2] = "stew"; p.kills = 17;
+            var p = Profile.Create(); p.AddFame("pack", 1, 40); p.money = 4321.5; p.bench = 3; p.active.Add(new QuestState { id = "dogs", prog = 4 }); p.done["roll"] = 2; p.notes.Add(5); p.lost = new LostKit { gun = "ak74_2", armor = "combat_2" }; p.quick[2] = "stew"; p.kills = 17;
             Inv.Give(p.stash, "sv98_3"); p.stash.items.Last().r = 0; string dir = Path.Combine(Path.GetTempPath(), "s20-save-" + U.Uid());
             try
             {
                 var st = new FileStore(dir); Assert.IsFalse(st.Has("me")); st.Save("me", p); st.Save("me", p); var q = new FileStore(dir).Load("me"); Assert.AreEqual(SaveFormat.ToJson(p), SaveFormat.ToJson(q)); Assert.AreEqual(p.equip["pack"].grid.items.Count, q.equip["pack"].grid.items.Count); Assert.AreEqual("ammo9mm_1", q.equip["w1"].magId);
+                // Записи прошлых версий с веткой ношения открываются, узлы ремесла остаются
+                var old = SaveFormat.FromJson(SaveFormat.ToJson(p).Replace("\"craft\":", "\"wear\":{\"assault:1\":200,\"combat:2\":15},\"craft\":")); Assert.AreEqual(SaveFormat.ToJson(p), SaveFormat.ToJson(old)); Assert.AreEqual(40, old.Node("pack", 1).fame);
                 File.WriteAllText(Path.Combine(dir, "me.json"), "{\"v\":1,"); Assert.AreEqual(4321.5, new FileStore(dir).Load("me").money, "испорченный файл заменяется прошлой записью");
                 var srv = new GameServer(new FileStore(dir)); var s = srv.Join("me"); Assert.AreEqual(4321.5, s.profile.money); Assert.IsTrue(srv.Command("me", new Cmd { t = "trade", trader = "luba", buy = new List<(string, int)> { ("bread", 1) }, dest = "stash" }).ok); Assert.AreEqual(s.profile.money, new FileStore(dir).Load("me").money);
             }
             finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+        }
+        /* ---------- Обыск, выход и свёрнутые рюкзаки ---------- */
+        static GameServer Village(int seed, out Session s, out RaidRoom room) { var g = new GameServer(new MemoryStore()) { raidMap = s0 => MapGen.GenerateVillage(s0) }; s = g.Join("a"); Assert.IsTrue(g.Command("a", new Cmd { t = "raid", seed = seed }).ok); room = (RaidRoom)s.room; room.npcs.Clear(); room.anoms.Clear(); return g; }
+        static Cont Box(RaidRoom room, Player me, params Item[] items) { var c = new Cont { id = 9999, type = "ground", name = "ящик", x = me.x + 1, y = me.y, grid = new Grid(6, 6), searched = true }; foreach (var it in items) c.grid.Add(it); room.conts.Add(c); me.open = c; return c; }
+        [Test] public void T24_Вещь_применяется_прямо_из_ящика()
+        {
+            var g = Village(11, out var s, out var room); var me = s.me; var p = s.profile; foreach (var b in p.Bags()) b.items.RemoveAll(o => o.d.cat == "med" || o.d.cat == "food"); void Run(double sec) { for (int i = 0; i < sec * 60; i++) g.Tick(TICK); }
+            var med = new Item("med_1", 2); var food = new Item("bread", 1); var c = Box(room, me, med, food); me.hp = 30; Cmd Use(Item it) => new Cmd { t = "use", from = L("loot", it) };
+            Assert.IsTrue(g.Command("a", Use(med)).ok); Assert.IsFalse(g.Command("a", Use(food)).ok, "две вещи разом не применить"); Assert.AreEqual(2, med.n); int st = c.stamp; Run(Data.items["med_1"].use + 0.1); Assert.AreEqual(1, med.n); Assert.Greater(c.stamp, st); Assert.IsNotNull(me.heal); Run(3); Assert.Greater(me.hp, 31); Assert.AreEqual(0, Inv.Count(p.Bags(), o => o.id == "med_1"));
+            Assert.IsTrue(g.Command("a", Use(food)).ok); Run(Data.items["bread"].use + 0.1); Assert.IsFalse(c.grid.items.Contains(food)); Assert.IsTrue(me.buffs.Any(b => b.id == "bread"));
+            // Отошёл от ящика: аптечка осталась на месте. Переложил к себе на ходу: тратится та же стопка
+            Assert.IsTrue(g.Command("a", Use(med)).ok); g.Command("a", new Cmd { t = "close" }); c.x += 9; Run(0.1); Assert.IsNull(me.use); Assert.AreEqual(1, med.n); c.x -= 9; me.open = c;
+            Assert.IsTrue(g.Command("a", Use(med)).ok); Assert.IsTrue(g.Command("a", new Cmd { t = "move", from = L("loot", med), to = new Loc { c = "pockets" } }).ok); Run(Data.items["med_1"].use + 0.1); Assert.AreEqual(0, Inv.Count(p.Bags(), o => o.id == "med_1"));
+            var hid = new Item("med_1") { hid = true }; c = Box(room, me, hid); Assert.IsFalse(g.Command("a", Use(hid)).ok, "неосмотренное применить нельзя");
+        }
+        [Test] public void T25_Выход_начинается_по_кнопке()
+        {
+            var g = Village(11, out var s, out var room); var me = s.me; var p = s.profile; room.conts.Clear(); var e = room.exits.Find(x => x.rule == "nopack"); void Run(double sec) { for (int i = 0; i < sec * 60; i++) { me.hp = 100; g.Tick(TICK); } } Res F() => g.Command("a", new Cmd { t = "interact" });
+            Place(room, me, e.x, e.y); Run(0.1); Assert.AreEqual("nopack", me.exit.block); var no = F(); Assert.IsFalse(no.ok); StringAssert.Contains("без рюкзака", no.msg); p.equip["pack"] = null;
+            Run(RaidRoom.EXIT_HOLD + 2); Assert.IsNull(me.summary, "сам по себе круг никого не выводит"); Assert.IsFalse(me.exit.on); Assert.AreEqual(0, me.exit.t);
+            Assert.IsTrue(F().ok); Run(2); Assert.IsTrue(me.exit.on); Assert.AreEqual(2, me.exit.t, 0.05); Assert.IsTrue(F().ok); Run(RaidRoom.EXIT_HOLD); Assert.IsNull(me.summary, "второе нажатие отменяет выход");
+            Assert.IsTrue(F().ok); Run(3); Place(room, me, e.x + e.r + 3, e.y); Run(0.1); Assert.IsNull(me.exit); Place(room, me, e.x, e.y); Run(RaidRoom.EXIT_HOLD); Assert.IsNull(me.summary, "шаг из круга сбрасывает отсчёт");
+            Assert.IsTrue(F().ok); Run(3); p.equip["pack"] = new Item("pack_1"); Run(0.1); Assert.IsFalse(me.exit.on); p.equip["pack"] = null; Run(0.1); Assert.IsTrue(F().ok); Run(RaidRoom.EXIT_HOLD + 0.1); Assert.AreEqual("out", me.summary?.result);
+        }
+        [Test] public void T26_Пустой_рюкзак_сворачивается()
+        {
+            var p = Profile.Create(); p.stash.items.Clear(); var big = new Item("pack_5"); p.stash.Place(big, 0, 0); Assert.AreEqual((3, 4), (big.W, big.H)); Assert.IsTrue(p.Fold(L("stash", big)).ok); Assert.AreEqual((1, 2), (big.W, big.H)); Assert.IsTrue(p.Move(L("stash", big), At("stash", 4, 4, 1)).ok); Assert.AreEqual((2, 1), (big.W, big.H)); Assert.IsNull(p.stash.At(4, 5)); Assert.AreSame(big, p.stash.At(5, 4));
+            // Разворачивается на месте, а если рядом тесно, то там, где поместится
+            var bread = new Item("bread"); p.stash.Place(bread, 5, 5); Assert.IsTrue(p.Fold(L("stash", big)).ok); Assert.IsFalse(big.fold); foreach (var o in p.stash.items) Assert.IsTrue(p.stash.Fits(o, o.x, o.y, o.r)); Assert.IsTrue(p.Fold(L("stash", big)).ok);
+            var q = SaveFormat.FromJson(SaveFormat.ToJson(p)); Assert.IsTrue(q.stash.items.Find(o => o.id == "pack_5").fold); Assert.AreEqual(SaveFormat.ToJson(p), SaveFormat.ToJson(q));
+            // В карманах 4 × 2 он помещается только свёрнутым и обратно там не разворачивается
+            p.pockets.items.Clear(); Assert.IsTrue(p.Move(L("stash", big), new Loc { c = "pockets" }).ok); big = p.pockets.items[0]; Assert.IsTrue(big.fold); Assert.IsFalse(p.Fold(L("pockets", big)).ok); Assert.IsTrue(big.fold);
+            // Непустой не сворачивается, надетый разворачивается сам, снятый пустой при тесноте сворачивается сам
+            var full = new Item("pack_2"); full.grid.Add(new Item("bread")); p.stash.items.Clear(); p.stash.Place(full, 0, 0); Assert.IsFalse(p.Fold(L("stash", full)).ok); Assert.IsFalse(p.Fold(L("stash", new Item("bread"))).ok);
+            p.equip["pack"].grid.items.Clear(); for (int i = 2; i < 4; i++) for (int j = 0; j < 2; j++) p.pockets.Place(new Item("nails"), i, j); Assert.IsTrue(p.pockets.Take(big.uid) != null); p.pockets.Place(big, 0, 0, 0); Assert.IsTrue(p.Move(L("pockets", big), new Loc { c = "equip", slot = "pack" }).ok); Assert.AreSame(big, p.equip["pack"]); Assert.IsFalse(big.fold); var old = p.pockets.items.Single(o => o.d.cat == "pack"); Assert.AreEqual("pack_1", old.id); Assert.IsTrue(old.fold);
+            p.pockets.items.Clear(); Assert.IsTrue(p.Move(new Loc { c = "equip", slot = "pack" }, new Loc { c = "pockets" }).ok); Assert.IsNull(p.equip["pack"]); Assert.IsTrue(p.pockets.items.Single().fold); p.stash.items.Clear(); Assert.IsTrue(p.Move(L("pockets", big), new Loc { c = "stash" }).ok); Assert.IsTrue(p.stash.items.Single().fold);
         }
         /* ---------- Прерванный рейд ---------- */
         static void InDir(Action<string> fn) { string dir = Path.Combine(Path.GetTempPath(), "s20-raid-" + U.Uid()); fn(dir); Directory.Delete(dir, true); }
@@ -202,8 +238,8 @@ namespace S20.Tests
         {
             var g = new GameServer(st); s = g.Join("a"); var mark = Data.quests.First(q => q.Value.type == "mark").Key; s.profile.active.Add(new QuestState { id = mark }); s.profile.lost = new LostKit { gun = "ak74_2", armor = "combat_2", pack = "pack_2" }; Assert.IsTrue(g.Command("a", new Cmd { t = "raid", seed = seed }).ok);
             var room = (RaidRoom)s.room; var me = s.me; foreach (var n in room.npcs.Take(6).ToList()) room.Damage(n, 9999, new Hurt { kind = "bullet", src = me }); Assert.AreEqual(6, me.run.kills);
-            var c = room.conts.First(x => x.type != "body" && x.type != "art" && x.grid.items.Count >= 3 && !room.map.areas.Any(a => a.infected && U.Dist(a, x) < a.r + 10)); me.x = c.x + 1; me.y = c.y; room.space.Resolve(me, 0.42); Assert.IsTrue(g.Command("a", new Cmd { t = "interact" }).open);
-            foreach (var n in room.npcs) if (!n.dead && U.Dist(n, me) < 60) { n.x = room.map.size - n.x; n.y = room.map.size - n.y; } for (int i = 0; i < 32; i++) g.Tick(TICK); Assert.IsTrue(c.grid.items.Any(o => o.hid) && c.grid.items.Any(o => !o.hid), "обыск начат и не закончен");
+            var c = room.conts.First(x => x.type != "body" && x.type != "art" && x.grid.items.Count >= 3 && !room.map.areas.Any(a => a.infected && U.Dist(a, x) < a.r + 10)); Place(room, me, c.x + 1, c.y); LookAt(me, c.x, c.y, room.ZOf(c) + 0.3); Assert.IsTrue(g.Command("a", new Cmd { t = "interact" }).open);
+            foreach (var n in room.npcs) if (!n.dead && U.Dist(n, me) < 60) { n.x = room.map.size - n.x; n.y = room.map.size - n.y; room.Drop(n); } for (int i = 0; i < 32; i++) g.Tick(TICK); Assert.IsTrue(c.grid.items.Any(o => o.hid) && c.grid.items.Any(o => !o.hid), "обыск начат и не закончен");
             g.Command("a", new Cmd { t = "close" }); me.hp = 41.5; me.burn = 1; Inv.Give(me.p.Bags(), "med_1", 1); me.buffs.Add(new Buff { id = "bread", buff = Data.items["bread"].buff, t = 31, dur = Data.items["bread"].dur }); for (int i = 0; i < 40; i++) g.Tick(TICK); return g;
         }
         [Test] public void T19_Прерванный_рейд_продолжается_с_того_же_места()
@@ -215,7 +251,7 @@ namespace S20.Tests
                 Assert.IsTrue(g2.Command("a", new Cmd { t = "resume" }).ok); var now = (RaidRoom)q.room; Assert.IsNull(q.raid); Assert.AreEqual(before, now.Snapshot(q.me), "всё состояние рейда совпадает"); Assert.AreEqual(s.profile.raids, q.profile.raids);
                 Assert.AreEqual(6, now.npcs.Count(n => n.dead)); Assert.AreEqual(was.marks.Count, now.marks.Count); Assert.Greater(now.marks.Count, 0); Assert.IsTrue(was.exits.Select(e => e.name + e.rule).SequenceEqual(now.exits.Select(e => e.name + e.rule))); Assert.AreEqual(was.map.weather + was.map.infected, now.map.weather + now.map.infected);
                 double t0 = now.t; now.npcs.RemoveAll(n => !n.dead); q.me.burn = 0; for (int i = 0; i < 60 * 8; i++) g2.Tick(TICK); Assert.Greater(now.t, t0 + 7.9); Assert.IsFalse(q.me.dead); // рейд идёт дальше и заканчивается как обычно
-                foreach (var k in new[] { "armor", "pack" }) q.profile.equip[k] = null; var e0 = now.exits.First(e => e.rule != null); q.me.x = e0.x; q.me.y = e0.y; for (int i = 0; i < 60 * 7; i++) g2.Tick(TICK); Assert.AreEqual("out", q.me.summary?.result); Assert.AreEqual(6, q.me.summary.kills);
+                foreach (var k in new[] { "armor", "pack" }) q.profile.equip[k] = null; var e0 = now.exits.First(e => e.rule != null); Place(now, q.me, e0.x, e0.y); now.conts.Clear(); g2.Tick(TICK); Assert.IsTrue(g2.Command("a", new Cmd { t = "interact" }).ok); for (int i = 0; i < 60 * 7; i++) g2.Tick(TICK); Assert.AreEqual("out", q.me.summary?.result); Assert.AreEqual(6, q.me.summary.kills);
                 st.Flush(); var after = new GameServer(new FileStore(dir)).Join("a"); Assert.IsNull(after.raid, "законченный рейд не предлагается"); Assert.AreEqual(1, after.profile.outs);
             });
         }
@@ -234,9 +270,9 @@ namespace S20.Tests
             {
                 string file = Path.Combine(dir, "a.raid.json"); Session Again() => new GameServer(new FileStore(dir)).Join("a"); var st = new FileStore(dir); var g = Busy(st, 4, out var s); st.Flush(); Assert.IsTrue(File.Exists(file)); string old = File.ReadAllText(file);
                 s.me.hp = 1; s.room.Damage(s.me, 500, new Hurt { kind = "anom" }); g.Tick(TICK); st.Flush(); Assert.IsFalse(File.Exists(file), "после смерти записи нет"); File.WriteAllText(file, old); var q = Again(); Assert.IsNull(q.raid, "старая запись не отменяет смерть"); Assert.IsNull(q.notice); Assert.IsNull(q.profile.equip["w1"]);
-                foreach (var bad in new[] { "", "{", "{\"v\":1}", "[]", old.Substring(0, old.Length / 2), old.Replace("\"v\":1,\"seed\"", "\"v\":99,\"seed\"") }) { Directory.Delete(dir, true); st = new FileStore(dir); g = Busy(st, 4, out s); st.Flush(); File.WriteAllText(file, bad); q = Again(); Assert.IsNull(q.raid); Assert.IsNotNull(q.notice); Assert.AreEqual("ppsh_1", q.profile.equip["w1"].id, "снаряжение до рейда на месте"); Assert.AreEqual(0, q.profile.deaths); }
-                Directory.Delete(dir, true); st = new FileStore(dir); g = Busy(st, 4, out s); st.Flush(); var g2 = new GameServer(new FileStore(dir)) { raidMap = x => MapGen.GenerateRaid(x + 1) }; q = g2.Join("a"); var r = g2.Command("a", new Cmd { t = "resume" }); Assert.IsTrue(r.ok); Assert.IsNotNull(r.msg); Assert.AreEqual("bar", q.room.kind); Assert.AreEqual("ppsh_1", q.profile.equip["w1"].id); Assert.IsNull(Again().raid);
-                Directory.Delete(dir, true); st = new FileStore(dir); g = Busy(st, 4, out s); st.Flush(); q = (g2 = new GameServer(new FileStore(dir))).Join("a"); Assert.IsTrue(g2.Command("a", new Cmd { t = "reset" }).ok); Assert.IsNull(q.raid); Assert.AreEqual(0, q.profile.raids); Assert.IsNull(Again().raid);
+                foreach (var bad in new[] { "", "{", "{\"v\":1}", "[]", old.Substring(0, old.Length / 2), old.Replace($"\"v\":{RaidRoom.SNAP},\"seed\"", "\"v\":1,\"seed\"") }) { Directory.Delete(dir, true); st = new FileStore(dir); g = Busy(st, 4, out s); st.Flush(); File.WriteAllText(file, bad); q = Again(); Assert.IsNull(q.raid); Assert.IsNotNull(q.notice); Assert.AreEqual("ppsh_1", q.profile.equip["w1"].id, "снаряжение до рейда на месте"); Assert.AreEqual(0, q.profile.deaths); }
+                Directory.Delete(dir, true); st = new FileStore(dir); g = Busy(st, 4, out s); st.Flush(); st = new FileStore(dir); var g2 = new GameServer(st) { raidMap = x => MapGen.GenerateRaid(x + 1) }; q = g2.Join("a"); var r = g2.Command("a", new Cmd { t = "resume" }); Assert.IsTrue(r.ok); Assert.IsNotNull(r.msg); Assert.AreEqual("bar", q.room.kind); Assert.AreEqual("ppsh_1", q.profile.equip["w1"].id); st.Flush(); Assert.IsNull(Again().raid);
+                Directory.Delete(dir, true); st = new FileStore(dir); g = Busy(st, 4, out s); st.Flush(); st = new FileStore(dir); q = (g2 = new GameServer(st)).Join("a"); Assert.IsTrue(g2.Command("a", new Cmd { t = "reset" }).ok); Assert.IsNull(q.raid); Assert.AreEqual(0, q.profile.raids); st.Flush(); Assert.IsNull(Again().raid);
             });
         }
         [Test] public void T22_Рейд_пишется_сам_и_из_него_можно_выйти_в_меню()
@@ -253,13 +289,13 @@ namespace S20.Tests
         {
             var g = new GameServer(new MemoryStore()); var s = g.Join("a"); g.Command("a", new Cmd { t = "raid", seed = 4 }); var room = (RaidRoom)s.room; var n = room.npcs.First(q => q.gun != null); room.npcs.RemoveAll(q => q != n); var me = s.me; var A = room.map.areas.Find(q => !q.infected);
             var spot = A.spots.First(p => Enumerable.Range(0, 16).Any(k => room.space.Free(p.x + Math.Cos(k * .39) * 8, p.y + Math.Sin(k * .39) * 8, .6) && room.space.Sees(p.x, p.y, p.x + Math.Cos(k * .39) * 8, p.y + Math.Sin(k * .39) * 8))); double a = Enumerable.Range(0, 16).Select(k => k * .39).First(k => room.space.Free(spot.x + Math.Cos(k) * 8, spot.y + Math.Sin(k) * 8, .6) && room.space.Sees(spot.x, spot.y, spot.x + Math.Cos(k) * 8, spot.y + Math.Sin(k) * 8));
-            me.x = spot.x; me.y = spot.y; n.x = spot.x + Math.Cos(a) * 8; n.y = spot.y + Math.Sin(a) * 8; n.yaw = a + Math.PI; for (int i = 0; i < 600 && me.hp > 99; i++) g.Tick(TICK); Assert.Less(me.hp, 99, "враг ранил игрока"); Assert.AreSame(me, n.target); me.hp = 100;
+            Place(room, me, spot.x, spot.y); n.x = spot.x + Math.Cos(a) * 8; n.y = spot.y + Math.Sin(a) * 8; room.Drop(n); n.yaw = a + Math.PI; for (int i = 0; i < 600 && me.hp > 99; i++) g.Tick(TICK); Assert.Less(me.hp, 99, "враг ранил игрока"); Assert.AreSame(me, n.target); me.hp = 100;
             Assert.IsTrue(g.Command("a", new Cmd { t = "suspend" }).ok); Assert.IsTrue(g.Command("a", new Cmd { t = "resume" }).ok); var m = ((RaidRoom)s.room).npcs.Single(); Assert.AreSame(s.me, m.target, "враг помнит игрока"); Assert.IsNotNull(s.me.st); for (int i = 0; i < 57; i++) g.Tick(TICK); Assert.AreEqual(100, s.me.hp, 0.01, "первую секунду не стреляет"); for (int i = 0; i < 900 && s.me.hp > 99; i++) g.Tick(TICK); Assert.Less(s.me.hp, 99, "потом бой продолжается");
         }
         [Test] public void T18_Бар_проходим_и_все_места_работают()
         {
             var g = new GameServer(new MemoryStore()); var s = g.Join("a"); var bar = (BarRoom)s.room; var seen = Flood(bar.map, bar.map.start); Assert.AreEqual(10, bar.act.Count);
-            foreach (var a in bar.act) { Assert.IsTrue(Reach(bar.map, seen, a.x, a.y), a.label); s.me.x = a.x; s.me.y = a.y; bar.space.Resolve(s.me, 0.42); var n = g.Command("a", new Cmd { t = "interact" }).act; Assert.AreSame(a, n?.act, a.label); }
+            foreach (var a in bar.act) { Assert.IsTrue(Reach(bar.map, seen, a.x, a.y), a.label); Place(bar, s.me, a.x, a.y); LookAt(s.me, a.At.x, a.At.y, 1.2); var n = g.Command("a", new Cmd { t = "interact" }).act; Assert.AreSame(a, n?.act, a.label); }
             Assert.AreEqual(3, Data.patrons.Count); Assert.IsFalse(g.Command("a", new Cmd { t = "drop", from = new Loc { c = "equip", slot = "w1" } }).ok);
         }
         [Test] public void T10_Заражение_убивает_без_костюма()
@@ -267,7 +303,7 @@ namespace S20.Tests
             foreach (var suit in new[] { "combat_1", "science_1" })
             {
                 var room = new RaidRoom(9); var p = Profile.Create(); p.equip["armor"] = new Item(suit); var me = room.AddPlayer("a", p); room.Enter(me); room.npcs.Clear(); room.anoms.Clear();
-                var A = room.map.areas.Find(a => a.infected); me.x = A.gate.x; me.y = A.gate.y; double k = 6 / U.Dist(A, me); me.x += (A.x - me.x) * k; me.y += (A.y - me.y) * k; for (int i = 0; i < 60 * 8; i++) room.Step(TICK); Assert.AreEqual(suit == "combat_1", me.dead, suit);
+                var A = room.map.areas.Find(a => a.infected); double k = 6 / U.Dist(A, A.gate); Place(room, me, U.Lerp(A.gate.x, A.x, k), U.Lerp(A.gate.y, A.y, k)); for (int i = 0; i < 60 * 8; i++) room.Step(TICK); Assert.AreEqual(suit == "combat_1", me.dead, suit);
             }
         }
         [Test] public void T11_Комната_держит_двух_игроков()
@@ -278,7 +314,7 @@ namespace S20.Tests
         [Test] public void T12_Обыск_открывает_предметы_по_одному()
         {
             var g = new GameServer(new MemoryStore()) { raidMap = s0 => MapGen.GenerateVillage(s0) }; var s = g.Join("a"); g.Command("a", new Cmd { t = "raid", seed = 11 }); var room = (RaidRoom)s.room; room.npcs.Clear();
-            var c = room.conts.First(x => x.grid.items.Count >= 2); s.me.x = c.x + 1; s.me.y = c.y; Assert.IsTrue(g.Command("a", new Cmd { t = "interact" }).open); int total = s.me.open.grid.items.Count(o => o.hid); Assert.Greater(total, 0);
+            var c = room.conts.First(x => x.grid.items.Count >= 2); Place(room, s.me, c.x + 1, c.y); LookAt(s.me, c.x, c.y, room.ZOf(c) + 0.3); Assert.IsTrue(g.Command("a", new Cmd { t = "interact" }).open); int total = s.me.open.grid.items.Count(o => o.hid); Assert.Greater(total, 0);
             string first = s.me.open.grid.items[0].uid; Assert.IsFalse(g.Command("a", new Cmd { t = "move", from = new Loc { c = "loot", uid = first }, to = new Loc { c = "pack" } }).ok);
             for (int i = 0; i < 60 * 0.42 * (total + 1); i++) { s.me.x = s.me.open?.x + 1 ?? s.me.x; g.Tick(TICK); } Assert.IsTrue(c.searched); Assert.IsTrue(g.Command("a", new Cmd { t = "move", from = new Loc { c = "loot", uid = first }, to = new Loc { c = "pack" } }).ok);
         }

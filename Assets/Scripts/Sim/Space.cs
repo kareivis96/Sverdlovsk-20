@@ -4,10 +4,13 @@ using System.Collections.Generic;
 
 namespace S20.Sim
 {
-    /// <summary>h ниже 1.2 м пропускает пули и взгляд.</summary>
+    /// <summary>Препятствие: круг или повёрнутый прямоугольник с высотой. z — земля под ним, lo — низ над землёй (не ноль у перемычек и крыш), h — верх над землёй.</summary>
     public sealed class Col
     {
-        public bool round; public double x, y, r, hx, hy, c = 1, s, h;
+        /// <summary>Материал стены или вид предмета: от него зависит след пули.</summary>
+        public string tag;
+        public bool round, thin; public double x, y, r, hx, hy, c = 1, s, h, z, lo = -0.8;
+        public double Top => z + h; public double Low => z + lo;
         public static Col Circle(double x, double y, double r, double h) => new Col { round = true, x = x, y = y, r = r, h = h };
         public static Col Box(double x, double y, double hx, double hy, double rot, double h) => new Col { x = x, y = y, hx = hx, hy = hy, c = Math.Cos(rot), s = Math.Sin(rot), h = h };
         public double Ex => round ? r : Math.Abs(hx * c) + Math.Abs(hy * s);
@@ -22,17 +25,95 @@ namespace S20.Sim
         readonly int n;
         readonly List<Col>[] cells;
         public readonly List<Col> cols = new List<Col>();
+        /// <summary>Всё, что висит над головой: перемычки, стена над окном, крыши. На проходимость не влияет.</summary>
+        public readonly List<Col> airs = new List<Col>(); readonly List<Col>[] high;
+        public Land land = Land.Flat;
         public int nn; public byte[] nav;
         float[] gs; int[] from, stamp; int tick;
 
-        public Space(double size) { this.size = size; n = (int)Math.Ceiling(size / CELL); cells = new List<Col>[n * n]; for (int i = 0; i < cells.Length; i++) cells[i] = new List<Col>(); }
+        public Space(double size) { this.size = size; n = (int)Math.Ceiling(size / CELL); cells = new List<Col>[n * n]; high = new List<Col>[n * n]; for (int i = 0; i < cells.Length; i++) { cells[i] = new List<Col>(); high[i] = new List<Col>(); } }
         int Ci(double v) => U.Clamp((int)Math.Floor(v / CELL), 0, n - 1);
 
-        public void Add(Col c)
+        public void Add(Col c) => Add(c, cols, cells);
+        public void AddAir(Col c, double lo) { c.lo = lo; Add(c, airs, high); }
+        void Add(Col c, List<Col> all, List<Col>[] grid)
         {
-            cols.Add(c); double e = c.Ex, f = c.Ey;
+            all.Add(c); double e = c.Ex, f = c.Ey;
             int x0 = Ci(c.x - e), x1 = Ci(c.x + e), y0 = Ci(c.y - f), y1 = Ci(c.y + f);
-            for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) cells[y * n + x].Add(c);
+            for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) grid[y * n + x].Add(c);
+        }
+        /// <summary>Ставит все препятствия на рельеф.</summary>
+        public void Settle(Land l) { land = l; foreach (var c in cols) c.z = l.At(c.x, c.y); foreach (var c in airs) c.z = l.At(c.x, c.y); }
+
+        /* ---------- Объёмные проверки ---------- */
+        /// <summary>Выталкивает стоящего человека. Мешает только то, что выше step над ступнями и ниже макушки.</summary>
+        public void Slide(Pt o, double r, double feet, double head, double step)
+        {
+            for (int k = 0; k < 2; k++)
+            {
+                int x0 = Ci(o.x - r), x1 = Ci(o.x + r), y0 = Ci(o.y - r), y1 = Ci(o.y + r);
+                for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) { foreach (var c in cells[y * n + x]) if (c.Top > feet + step && c.Low < head) Push(o, r, c); foreach (var c in high[y * n + x]) if (c.Top > feet + step && c.Low < head) Push(o, r, c); }
+            }
+            o.x = U.Clamp(o.x, 1, size - 1); o.y = U.Clamp(o.y, 1, size - 1);
+        }
+        /// <summary>Высота опоры под ногами: земля или верх предмета, на который можно шагнуть с высоты feet.</summary>
+        public double Support(double x, double y, double r, double feet, double step)
+        {
+            double b = land.At(x, y); int x0 = Ci(x - r), x1 = Ci(x + r), y0 = Ci(y - r), y1 = Ci(y + r);
+            for (int j = y0; j <= y1; j++) for (int i = x0; i <= x1; i++) { foreach (var c in cells[j * n + i]) { double t = c.Top; if (t > b && t <= feet + step && Overlap(x, y, r, c)) b = t; } foreach (var c in high[j * n + i]) { double t = c.Top; if (t > b && t <= feet + step && Overlap(x, y, r, c)) b = t; } }
+            return b;
+        }
+        /// <summary>Высота потолка над точкой feet.</summary>
+        public double Ceiling(double x, double y, double r, double feet)
+        {
+            double b = double.PositiveInfinity; int x0 = Ci(x - r), x1 = Ci(x + r), y0 = Ci(y - r), y1 = Ci(y + r);
+            for (int j = y0; j <= y1; j++) for (int i = x0; i <= x1; i++) foreach (var c in high[j * n + i]) { double t = c.Low; if (t < b && t > feet + 0.4 && Overlap(x, y, r, c)) b = t; }
+            return b;
+        }
+        /// <summary>Что остановило последний луч Cast: препятствие, земля (col == null) и нормаль поверхности.</summary>
+        public Col hitCol; public double hitX, hitY, hitZ;
+        /// <summary>Луч в объёме по единичному вектору. Возвращает расстояние до препятствия или земли, не больше max. soft: тонкие стволы и столбы взгляду не мешают.</summary>
+        public double Cast(double x, double y, double z, double dx, double dy, double dz, double max, bool soft = false)
+        {
+            int cx = (int)Math.Floor(x / CELL), cy = (int)Math.Floor(y / CELL); double best = land.Ray(x, y, z, dx, dy, dz, max), INF = double.PositiveInfinity; hitCol = null; hitX = hitY = 0; hitZ = 1;
+            int sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1; bool fx = Math.Abs(dx) > 1e-9, fy = Math.Abs(dy) > 1e-9;
+            double tdx = fx ? Math.Abs(CELL / dx) : INF, tdy = fy ? Math.Abs(CELL / dy) : INF, tx = fx ? (dx > 0 ? (cx + 1) * CELL - x : x - cx * CELL) / Math.Abs(dx) : INF, ty = fy ? (dy > 0 ? (cy + 1) * CELL - y : y - cy * CELL) / Math.Abs(dy) : INF, t = 0;
+            while (t < best)
+            {
+                if (cx < 0 || cy < 0 || cx >= n || cy >= n) break; int k = cy * n + cx;
+                foreach (var c in cells[k]) { if (soft && c.thin) continue; double d = Hit(x, y, z, dx, dy, dz, c, out int side); if (d < best) { best = d; hitCol = c; Normal(c, side, x + dx * d, y + dy * d, dx, dy, dz); } }
+                foreach (var c in high[k]) { double d = Hit(x, y, z, dx, dy, dz, c, out int side); if (d < best) { best = d; hitCol = c; Normal(c, side, x + dx * d, y + dy * d, dx, dy, dz); } }
+                if (tx < ty) { t = tx; tx += tdx; cx += sx; } else { t = ty; ty += tdy; cy += sy; }
+            }
+            if (hitCol == null && best < max) { var (gx, gy) = land.Slope(x + dx * best, y + dy * best); double q = Math.Sqrt(gx * gx + gy * gy + 1); hitX = -gx / q; hitY = -gy / q; hitZ = 1 / q; }
+            return best;
+        }
+        /// <summary>Видна ли точка b из точки a.</summary>
+        public bool Clear(double ax, double ay, double az, double bx, double by, double bz)
+        {
+            double dx = bx - ax, dy = by - ay, dz = bz - az, d = Math.Sqrt(dx * dx + dy * dy + dz * dz); return d < 0.01 || Cast(ax, ay, az, dx / d, dy / d, dz / d, d, true) >= d - 0.02;
+        }
+        /// <summary>side: 0 верх или низ, 1 торец по оси x, 2 по оси y, 3 круг.</summary>
+        static double Hit(double x, double y, double z, double dx, double dy, double dz, Col c, out int side)
+        {
+            const double INF = double.PositiveInfinity; side = 0; double ox = x - c.x, oy = y - c.y, t0 = 0, t1 = INF, lo = c.z + c.lo - z, hi = c.z + c.h - z;
+            if (c.round)
+            {
+                double A = dx * dx + dy * dy, q = ox * ox + oy * oy - c.r * c.r; if (A < 1e-12) { if (q > 0) return INF; } else { double b = ox * dx + oy * dy, D = b * b - q * A; if (D < 0) return INF; D = Math.Sqrt(D); t1 = (-b + D) / A; if (t1 < 0) return INF; double a = (-b - D) / A; if (a > 0) { t0 = a; side = 3; } }
+            }
+            else
+            {
+                double lx = ox * c.c + oy * c.s, ly = -ox * c.s + oy * c.c, vx = dx * c.c + dy * c.s, vy = -dx * c.s + dy * c.c;
+                if (Math.Abs(vx) < 1e-9) { if (Math.Abs(lx) > c.hx) return INF; } else { double a = (-c.hx - lx) / vx, b = (c.hx - lx) / vx; if (a > b) (a, b) = (b, a); if (a > t0) { t0 = a; side = 1; } if (b < t1) t1 = b; }
+                if (Math.Abs(vy) < 1e-9) { if (Math.Abs(ly) > c.hy) return INF; } else { double a = (-c.hy - ly) / vy, b = (c.hy - ly) / vy; if (a > b) (a, b) = (b, a); if (a > t0) { t0 = a; side = 2; } if (b < t1) t1 = b; }
+            }
+            if (Math.Abs(dz) < 1e-9) { if (lo > 0 || hi < 0) return INF; } else { double a = lo / dz, b = hi / dz; if (a > b) (a, b) = (b, a); if (a > t0) { t0 = a; side = 0; } if (b < t1) t1 = b; }
+            return t0 <= t1 ? t0 : INF;
+        }
+        void Normal(Col c, int side, double px, double py, double dx, double dy, double dz)
+        {
+            hitX = hitY = hitZ = 0; if (side == 0) { hitZ = dz > 0 ? -1 : 1; return; } if (side == 3) { hitX = (px - c.x) / c.r; hitY = (py - c.y) / c.r; return; }
+            double vx = dx * c.c + dy * c.s, vy = -dx * c.s + dy * c.c; if (side == 1) { double q = vx > 0 ? -1 : 1; hitX = c.c * q; hitY = c.s * q; } else { double q = vy > 0 ? -1 : 1; hitX = -c.s * q; hitY = c.c * q; }
         }
 
         /// <summary>Выталкивает круг из препятствий.</summary>

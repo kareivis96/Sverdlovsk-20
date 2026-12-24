@@ -66,7 +66,7 @@ namespace S20.Client
             {
                 case "weapon": A("Урон", d.pellets > 1 ? $"{Num(d.dmg)} × {d.pellets}" : Num(d.dmg), d.dmg * Math.Max(1, d.pellets), 1); A("Выстрелов в минуту", Num(d.rpm), d.rpm, 1); A("Магазин", d.mag + "", d.mag, 1); A("Перезарядка, с", Num(d.reload), d.reload, -1); A("Разброс", Num(d.spread * 57.3) + "°", d.spread, -1); A("Дальность, м", Num(d.range), d.range, 1); A("Слышно на, м", Num(d.noise), d.noise, -1); A("Калибр", Data.calibers[d.cal]); break;
                 case "armor": A("Защита от пуль и ударов", Pc(d.prot), d.prot, 1); A("Защита от аномалий", Pc(d.anom), d.anom, 1); A("Заражение", d.seal ? "держит" : "пропускает", d.seal ? 1 : 0, 1); A("Быстрые слоты", d.quick + "", d.quick, 1); A("Скорость", Sg(d.speed), d.speed, 1); if (d.carry > 0) A("Грузоподъёмность, кг", "+" + Num(d.carry), d.carry, 1); break;
-                case "pack": A("Клетки", $"{d.gw} × {d.gh}", d.gw * d.gh, 1); A("Грузоподъёмность, кг", "+" + Num(d.carry), d.carry, 1); break;
+                case "pack": A("Клетки", $"{d.gw} × {d.gh}", d.gw * d.gh, 1); A("Грузоподъёмность, кг", "+" + Num(d.carry), d.carry, 1); A("Пустой сворачивается в", "1 × 2"); break;
                 case "knife": A("Урон", Num(d.dmg), d.dmg, 1); A("Скорость бега", Sg(d.move), d.move, 1); break;
                 case "ammo": A("Пробитие брони", Pc(d.pen)); A("Урон", Sg(d.dmgMul - 1)); break;
                 case "med": A("Лечит", $"{Num(d.heal)} за {Num(d.dur)} с"); A("Применение, с", Num(d.use)); break;
