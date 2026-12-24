@@ -1,6 +1,6 @@
 // Проверочный прогон без человека: Sverdlovsk-20.exe -bot <сценарий> -out <папка> [-seed N] [-weather night]
 // Ведёт игрока теми же командами, что и клавиатура, сохраняет снимки экрана и журнал.
-// Сценарии: look (области), zoo (враги, аномалии, артефакты), play, ui, exit, menu, keys, bar (окна бара), deal (торговля, верстак, наряды), settings, save, optic, melee (удары ножом и перелезание), sound (громкость звуков).
+// Сценарии: look (области), zoo (враги, аномалии, артефакты), play, ui, exit, menu, keys, bar (окна бара), deal (торговля, верстак, наряды), settings, save, optic, melee (удары ножом и перелезание), blink (мерцание прицелов, seed 1..6 выбирает стволы), sound (громкость звуков).
 // Прерванный рейд проверяют три запуска подряд: cut обрывает игру посреди рейда, back возвращается и закрывает игру, drop возвращается и отказывается.
 using System;
 using System.Collections.Generic;
@@ -43,7 +43,7 @@ namespace S20.Client
         void Look(double x, double y, double h) { double z = g.Room.Ground(x, y) + h - Me.z - S20.Sim.Room.EYE; turn = g.yaw = Math.Atan2(y - Me.y, x - Me.x); tilt = g.pitch = Math.Atan2(z, Math.Max(.3, U.Dist(x, y, Me.x, Me.y))); }
         void Stop() { I.mx = I.my = I.lean = 0; I.sprint = I.fire = I.aim = I.jump = I.crouch = false; }
 
-        void Script() { if (mode == "cut") Cut(); else if (mode == "back") Return(); else if (mode == "drop") Refuse(); else if (mode == "zoo") Zoo(); else if (mode == "bar") Bar(); else if (mode == "deal") Deal(); else if (mode == "settings") Options(); else if (mode == "save") Save(); else if (mode == "optic") Optic(); else if (mode == "melee") Melee(); else if (mode == "guns") Guns(); else if (mode == "perf") Perf(); else if (mode == "hills") Hills(); else if (mode == "sound") Sounds(); else if (mode == "look") Look(); else if (mode == "ui") Windows(); else if (mode == "exit") Exit(); else if (mode == "menu") Menus(); else if (human) Keyboard(); }
+        void Script() { if (mode == "cut") Cut(); else if (mode == "back") Return(); else if (mode == "drop") Refuse(); else if (mode == "zoo") Zoo(); else if (mode == "bar") Bar(); else if (mode == "deal") Deal(); else if (mode == "settings") Options(); else if (mode == "save") Save(); else if (mode == "optic") Optic(); else if (mode == "melee") Melee(); else if (mode == "blink") Blink(); else if (mode == "guns") Guns(); else if (mode == "perf") Perf(); else if (mode == "hills") Hills(); else if (mode == "sound") Sounds(); else if (mode == "look") Look(); else if (mode == "ui") Windows(); else if (mode == "exit") Exit(); else if (mode == "menu") Menus(); else if (human) Keyboard(); }
 
         /* ---------- Виды всех областей ---------- */
         void Look()
@@ -69,6 +69,31 @@ namespace S20.Client
         {
             god = true; float h = 0; At(.6, () => { Room.npcs.Clear(); var a = Room.map.areas.Find(q => q.key == "industrial"); var o = Room.map.roads.SelectMany(r => r.pts).Where(q => U.Dist(q, a) > a.r * .9).OrderBy(q => U.Dist(q, a)).First(); Teleport(o.x, o.y, Math.Atan2(a.y - o.y, a.x - o.x), .03); }); At(2, () => { h = g.view.fov; Shot("eyes"); Me.p.equip["w2"] = new Item("sv98_3"); Me.p.equip["w2"].mag = 5; Me.p.equip["w2"].magId = "ammo762_3"; g.Act("slot", "w2"); });
             At(3, () => { Shot("sniper"); I.aim = true; }); At(4, () => { Check($"оптика СВ-98 приближает: угол {g.view.fov:0.0}", g.view.fov < h / 3); Shot("scope"); I.fire = true; }); At(4.05, () => Shot("scope-shot")); At(4.4, () => { Stop(); g.Act("slot", "w1"); }); At(5.4, () => Check($"с автоматом угол прежний: {g.view.fov:0.0}", Math.Abs(g.view.fov - h) < .5)); At(5.6, End);
+        }
+        /* ---------- Мерцание прицелов: подряд идущие кадры сравниваются попиксельно ---------- */
+        void Blink()
+        {
+            god = true; Time.captureFramerate = 144; At(.4, () => { Room.npcs.Clear(); var a = Room.map.areas.Find(q => q.key == "industrial"); var o = Room.map.roads.SelectMany(r => r.pts).Where(q => U.Dist(q, a) > a.r * .9).OrderBy(q => U.Dist(q, a)).First(); Teleport(o.x, o.y, Math.Atan2(a.y - o.y, a.x - o.x), .02); g.set.grass = 0; g.set.crossAds = false; Sights(); });
+        }
+        void Sights()
+        {
+            double at = 1; foreach (var id in Data.itemList.Where(q => q.cat == "weapon" && Sight.Of(q.@base, q.tier).dot).Select(q => q.id).Where((q, i) => i % 6 == seed % 6))
+            {
+                var w = Data.items[id]; At(at, () => { var it = Me.p.equip["w1"] = new Item(w.id); it.mag = w.mag; it.magId = "ammo" + w.cal + "_1"; Me.active = "w1"; Me.cd = 0; Stop(); });
+                foreach (var (name, aim, my, spin) in new[] { ("hip", false, 0, 0f), ("hipwalk", false, 1, 0f), ("ads", true, 0, 0f), ("adswalk", true, 1, 0f), ("adsturn", true, 0, .5f) })
+                {
+                    double s = at + .5; at += 1; At(s, () => { I.aim = aim; I.my = my; yawV = spin; }); At(s + .45, () => g.StartCoroutine(Film(w.id + "-" + name, 14)));
+                }
+                at += .6;
+            }
+            At(at, End);
+        }
+        float yawV;
+        System.Collections.IEnumerator Film(string name, int n)
+        {
+            const int S = 640; var fr = new List<Color32[]>(); for (int i = 0; i < n; i++) { yield return new WaitForEndOfFrame(); var t = ScreenCapture.CaptureScreenshotAsTexture(); int x0 = (t.width - S) / 2, y0 = (t.height - S) / 2; var all = t.GetPixels32(); var c = new Color32[S * S]; for (int y = 0; y < S; y++) Array.Copy(all, (y + y0) * t.width + x0, c, y * S, S); fr.Add(c); UnityEngine.Object.Destroy(t); }
+            int D(Color32 a, Color32 b) => Math.Abs(a.r - b.r) + Math.Abs(a.g - b.g) + Math.Abs(a.b - b.b); var map = new Color32[S * S]; long sum = 0; int most = 0, bad = 0, at = 1; var by = new long[n]; for (int p = 0; p < S * S; p++) { int m = 0; for (int i = 1; i < n - 1; i++) { int q = Math.Min(D(fr[i][p], fr[i - 1][p]), D(fr[i][p], fr[i + 1][p])) - D(fr[i - 1][p], fr[i + 1][p]); if (q > 24) { by[i] += q; if (q > m) m = q; } } sum += m; if (m > 60) bad++; most = Math.Max(most, m); map[p] = new Color32((byte)Math.Min(255, m), (byte)Math.Min(255, m), (byte)Math.Min(255, m), 255); }
+            for (int i = 1; i < n - 1; i++) if (by[i] > by[at]) at = i; var o = new Texture2D(S * 4, S, TextureFormat.RGBA32, false); for (int k = 0; k < 3; k++) o.SetPixels32(k * S, 0, S, S, fr[at - 1 + k]); o.SetPixels32(3 * S, 0, S, S, map); File.WriteAllBytes(Path.Combine(outDir, $"blink-{name}.png"), o.EncodeToPNG()); UnityEngine.Object.Destroy(o); Log($"{name}: мигающих точек {bad}, самая сильная {most}, всего {sum}");
         }
         /* ---------- Удары ножом по фазам и перелезание, время замедлено ради снимков ---------- */
         void Melee()
@@ -362,7 +387,7 @@ namespace S20.Client
         {
             if (!started) { started = true; turn = g.yaw; } t += dt; if (t > 1) { float u = Time.unscaledDeltaTime; fpsT += u; fpsN++; if (t > 2 && u > worst) worst = u; }
             if (!Ear) return; int i = plan.FindIndex(q => q.t <= t); if (i >= 0) { var a = plan[i].a; plan.RemoveAt(i); a(); }
-            sample?.Invoke(); if (god && !Me.dead) Me.hp = Me.stam = 100; if (human) return; if (mode == "look" || mode == "zoo" || mode == "bar" || mode == "hills") { g.yaw = turn; g.pitch = tilt; } else if (mode == "play") { if (!done) Fight(); g.yaw = U.TurnTo(g.yaw, turn, (fought ? 7 : 4) * dt); g.pitch += U.Clamp(tilt - g.pitch, -4 * dt, 4 * dt); }
+            if (yawV != 0) g.yaw += yawV * dt; sample?.Invoke(); if (god && !Me.dead) Me.hp = Me.stam = 100; if (human) return; if (mode == "look" || mode == "zoo" || mode == "bar" || mode == "hills") { g.yaw = turn; g.pitch = tilt; } else if (mode == "play") { if (!done) Fight(); g.yaw = U.TurnTo(g.yaw, turn, (fought ? 7 : 4) * dt); g.pitch += U.Clamp(tilt - g.pitch, -4 * dt, 4 * dt); }
         }
     }
 }

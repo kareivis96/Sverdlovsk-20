@@ -122,7 +122,7 @@ namespace S20.Client
                 case "hit":
                     if (e.byPlayer) { if (set.hitmark) mark.Show(e.zone == "head", false); if (!set.dmg) break; var l = dmg.Find(q => q.who == e.who && q.t < .16f); if (l == null) { l = new Dmg { who = e.who, x = e.x + UnityEngine.Random.Range(-.2f, .2f), y = e.y, z = e.z, e = H("", "dn") }; flo.Add(l.e); dmg.Add(l); } l.v += e.dmg; l.e.text = Math.Max(1, Math.Round(l.v)) + ""; }
                     else if (e.player && e.who == me.id && e.hasFrom) { var a = new Arc { x = e.fx, y = e.fy }; if (hits.Count > 5) { hits[0].RemoveFromHierarchy(); hits.RemoveAt(0); } hits.Add(a); arcs.Add(a); } break;
-                case "kill": if (set.hitmark) mark.Show(false, true); Say("skull", "Убит: " + e.name, 4, null, Data.tiers[e.tier].color); break;
+                case "kill": if (set.hitmark) mark.Show(false, true); break;
                 case "pickup": Say("bag", "Взято: " + Data.items[e.id].name, 4, null, Data.tiers[Data.items[e.id].tier].color); break; case "note": Say("note", $"В архив: «{e.title}»", 6); break; case "noammo": Say("siren", "Нет патронов этого калибра", 2.5f, "bad"); break;
                 case "quest": { var q = Data.quests[e.id]; Say("quest", e.prog >= e.n ? $"«{q.title}» выполнен, сдайте по радиоточке" : $"«{q.title}»: {e.prog} из {e.n}", 5); break; }
 

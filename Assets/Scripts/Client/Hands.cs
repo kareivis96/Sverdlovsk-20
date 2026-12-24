@@ -21,7 +21,7 @@ namespace S20.Client
         static Sight Iron(float line, float zoom = 1.3f, float eye = .17f) => new Sight { line = line, zoom = zoom, eye = eye };
         /// <summary>Прорезь: от x0 до x1, всё выше y0, полуширина w.</summary>
         Sight Notch(float x0, float x1, float y0, float w) { a0 = new Vector4(x0, x1, y0 + 3, w); a1 = new Vector4(3, 0, 0, 0); return this; }
-        static Sight Tube(float x, float y) => new Sight { line = y + 2.6f, zoom = 1.4f, eye = .15f, dot = true, a0 = new Vector4(x - 4, x + 4, y + 2.6f, 1.5f), a1 = new Vector4(0, 1, 0, 0) };
+        static Sight Tube(float x, float y) => new Sight { line = y + 2.6f, zoom = 1.4f, eye = .15f, dot = true, a0 = new Vector4(x - 4, x + 4, y + 2.6f, 1.6f), a1 = new Vector4(0, 1, 0, 0) };
         static Sight Window(float x, float y) => new Sight { line = y + 3.85f, zoom = 1.4f, eye = .15f, dot = true, a0 = new Vector4(x - .9f, x + 4.4f, y + 3.85f, 1.25f), a1 = new Vector4(1.5f, 0, 0, 0) };
         /// <summary>Трубка увеличителя перед коллиматором убирается: сквозь неё всё равно не видно.</summary>
         Sight Without(float x0, float x1, float y, float r) { b0 = new Vector4(x0, x1, y, r); b1 = new Vector4(0, 1, 0, 0); return this; }
