@@ -12,7 +12,7 @@ namespace S20.Sim
         public static Res Ok() => new Res { ok = true };
         public static Res Err(string msg) => new Res { msg = msg };
     }
-    public sealed class Up { public string kind, key, branch; public int tier, level; }
+    public sealed class Up { public string kind, key; public int tier, level; }
     public sealed class NodeInfo { public double fame, req; public bool open, done; public int mastery; }
     public sealed class QuestState { public string id; public int prog; }
     public sealed class LostKit { public string gun, armor, pack; }
@@ -31,7 +31,7 @@ namespace S20.Sim
         public Grid stash = new Grid(10, 24), pockets = new Grid(4, 2);
         public Dictionary<string, Item> equip = new Dictionary<string, Item> { ["armor"] = null, ["w1"] = null, ["w2"] = null, ["knife"] = null, ["pack"] = null };
         public string[] quick = { "med_1", "bread", null, null, null, null };
-        public Dictionary<string, double> wear = new Dictionary<string, double>(), craft = new Dictionary<string, double>();
+        public Dictionary<string, double> craft = new Dictionary<string, double>();
         public List<int> notes = new List<int> { 0 }; public LostKit lost;
         public List<QuestState> active = new List<QuestState>(); public Dictionary<string, int> done = new Dictionary<string, int>(); public List<string> offer = new List<string> { "roll", "dogs", "tomato" };
         public int raids, outs, deaths, kills; public double earned;
@@ -40,13 +40,13 @@ namespace S20.Sim
         {
             var p = (Profile)MemberwiseClone();
             p.stash = stash.Clone(); p.pockets = pockets.Clone(); p.equip = equip.ToDictionary(e => e.Key, e => e.Value?.Clone()); p.quick = (string[])quick.Clone();
-            p.wear = new Dictionary<string, double>(wear); p.craft = new Dictionary<string, double>(craft); p.notes = new List<int>(notes);
+            p.craft = new Dictionary<string, double>(craft); p.notes = new List<int>(notes);
             p.active = active.Select(a => new QuestState { id = a.id, prog = a.prog }).ToList(); p.done = new Dictionary<string, int>(done); p.offer = new List<string>(offer);
             return p;
         }
         void Assign(Profile c)
         {
-            money = c.money; energy = c.energy; energyAt = c.energyAt; bench = c.bench; stash = c.stash; pockets = c.pockets; equip = c.equip; quick = c.quick; wear = c.wear; craft = c.craft; notes = c.notes; lost = c.lost;
+            money = c.money; energy = c.energy; energyAt = c.energyAt; bench = c.bench; stash = c.stash; pockets = c.pockets; equip = c.equip; quick = c.quick; craft = c.craft; notes = c.notes; lost = c.lost;
             active = c.active; done = c.done; offer = c.offer; raids = c.raids; outs = c.outs; deaths = c.deaths; kills = c.kills; earned = c.earned;
         }
 
@@ -61,28 +61,25 @@ namespace S20.Sim
             return p;
         }
 
-        /* ---------- Прокачка, схема как в Albion: узел тира открывает следующий ---------- */
-        public static readonly string[] WEAR_KEYS = { "combat", "science", "assault", "smg", "sniper", "shotgun", "pistol" };
-        public static readonly double[] WEAR_REQ = { 0, 140, 520, 1600, 4200, 9000 }, CRAFT_REQ = { 0, 120, 360, 1000, 2700, 6000 }, CRAFT_FAME = { 0, 40, 90, 200, 450, 1000 };
+        /* ---------- Ремесло, схема как в Albion: узел тира открывает следующий. Надевать можно всё, что нашлось или куплено ---------- */
+        public static readonly double[] CRAFT_REQ = { 0, 120, 360, 1000, 2700, 6000 }, CRAFT_FAME = { 0, 40, 90, 200, 450, 1000 };
         public const int MASTERY_MAX = 10;
 
-        public NodeInfo Node(string branch, string key, int tier)
+        public NodeInfo Node(string key, int tier)
         {
-            var REQ = branch == "wear" ? WEAR_REQ : CRAFT_REQ; var b = branch == "wear" ? wear : craft;
-            b.TryGetValue(key + ":" + tier, out double fame); b.TryGetValue(key + ":" + (tier - 1), out double prev);
-            double req = REQ[tier]; bool isDone = fame >= req;
-            return new NodeInfo { fame = fame, req = req, open = tier == 1 || prev >= REQ[tier - 1], done = isDone, mastery = isDone ? Math.Min(MASTERY_MAX, (int)Math.Floor((fame - req) / (req * 0.4))) : 0 };
+            craft.TryGetValue(key + ":" + tier, out double fame); craft.TryGetValue(key + ":" + (tier - 1), out double prev);
+            double req = CRAFT_REQ[tier]; bool isDone = fame >= req;
+            return new NodeInfo { fame = fame, req = req, open = tier == 1 || prev >= CRAFT_REQ[tier - 1], done = isDone, mastery = isDone ? Math.Min(MASTERY_MAX, (int)Math.Floor((fame - req) / (req * 0.4))) : 0 };
         }
-        public Up AddFame(string branch, string key, int tier, double amount)
+        public Up AddFame(string key, int tier, double amount)
         {
-            var before = Node(branch, key, tier); if (!before.open) return null;
-            (branch == "wear" ? wear : craft)[key + ":" + tier] = before.fame + U.Round(amount);
-            var after = Node(branch, key, tier);
-            if (!before.done && after.done && tier < 5) return new Up { kind = "open", key = key, tier = tier + 1, branch = branch };
-            if (after.mastery > before.mastery) return new Up { kind = "mastery", key = key, tier = tier, branch = branch, level = after.mastery };
+            var before = Node(key, tier); if (!before.open) return null;
+            craft[key + ":" + tier] = before.fame + U.Round(amount);
+            var after = Node(key, tier);
+            if (!before.done && after.done && tier < 5) return new Up { kind = "open", key = key, tier = tier + 1 };
+            if (after.mastery > before.mastery) return new Up { kind = "mastery", key = key, tier = tier, level = after.mastery };
             return null;
         }
-        public bool CanWear(ItemDef d) => d.cls == null || d.cls == "pack" || Node("wear", d.cls, d.tier).open;
 
         /* ---------- Производные характеристики ---------- */
         public List<Grid> Bags() => equip["pack"] != null ? new List<Grid> { pockets, equip["pack"].grid } : new List<Grid> { pockets };
@@ -90,18 +87,17 @@ namespace S20.Sim
         {
             var a = equip["armor"]?.d; var pk = equip["pack"]?.d;
             double Sum(string k) { double s = 0; if (buffs != null) foreach (var b in buffs) if (b.buff.TryGetValue(k, out double v)) s += v; return s; }
-            int m = a != null ? Node("wear", a.cls, a.tier).mastery : 0; double weight = 0;
+            double weight = 0;
             foreach (var s in SLOTS) if (equip[s] != null) weight += Inv.Weight(equip[s]);
             foreach (var o in pockets.items) weight += Inv.Weight(o);
             double cap = 22 + (pk?.carry ?? 0) + (a?.carry ?? 0) + Sum("carry"), over = Math.Max(0, weight / cap - 1);
             return new Derived
             {
-                prot = Math.Min(0.85, (a != null ? a.prot * (1 + m * 0.015) : 0) + Sum("prot")), anom = Math.Min(0.97, (a?.anom ?? 0) + Sum("anom")), seal = a?.seal ?? false,
+                prot = Math.Min(0.85, (a?.prot ?? 0) + Sum("prot")), anom = Math.Min(0.97, (a?.anom ?? 0) + Sum("anom")), seal = a?.seal ?? false,
                 quick = a?.quick ?? 1, weight = weight, cap = cap, over = over, speed = (1 + (a?.speed ?? 0) + Sum("speed")) * Math.Max(0.45, 1 - over * 1.1), stam = 1 + Sum("stam"), regen = Sum("regen"), aim = Sum("aim"),
             };
         }
-        /// <summary>Урон и разброс с учётом мастерства.</summary>
-        public (double dmg, double spread) WeaponStats(Item it) { int m = Node("wear", it.d.cls, it.d.tier).mastery; return (it.d.dmg * (1 + m * 0.015), it.d.spread * (1 - m * 0.01)); }
+
 
         /// <summary>В слоте оружие, а не бинокль.</summary>
         public bool Armed(string slot) => equip[slot]?.d.cat == "weapon";
@@ -112,9 +108,7 @@ namespace S20.Sim
         Res CheckSlot(string slot, Item it)
         {
             var d = it.d;
-            if (SlotKind(slot) != d.cat && SlotKind(slot) != d.slot) return Res.Err("Этот предмет сюда не надеть");
-            if (!CanWear(d)) return Res.Err($"Нужен узел «{Data.classes[d.cls]}: {Data.tiers[d.tier].name}» в ветке ношения");
-            return null;
+            return SlotKind(slot) != d.cat && SlotKind(slot) != d.slot ? Res.Err("Этот предмет сюда не надеть") : null;
         }
         public Res Move(Loc from, Loc to, Cont loot = null, bool inRaid = false)
         {
@@ -140,13 +134,13 @@ namespace S20.Sim
                     if (holder != null)
                     {
                         holder.Take(it.uid);
-                        if (!holder.FindSpot(bare, out x, out y, out r)) { holder.Place(it, it.x, it.y, it.r); return Res.Err("Старый рюкзак некуда положить"); }
+                        if (!Squeeze(holder, bare, out x, out y, out r)) { holder.Place(it, it.x, it.y, it.r); return Res.Err("Старый рюкзак некуда положить"); }
                         holder.Place(bare, x, y, r);
                     }
-                    else { if (!g.FindSpot(bare, out x, out y, out r)) return Res.Err("Старый рюкзак некуда положить"); g.Place(bare, x, y, r); }
-                    it.grid = g; equip["pack"] = it; return Res.Ok();
+                    else { if (!Squeeze(g, bare, out x, out y, out r)) return Res.Err("Старый рюкзак некуда положить"); g.Place(bare, x, y, r); }
+                    it.fold = false; it.grid = g; equip["pack"] = it; return Res.Ok();
                 }
-                src.Take(it.uid);
+                src.Take(it.uid); it.fold = false;
                 if (old != null)
                 {
                     var g = src; bool found;
@@ -174,6 +168,7 @@ namespace S20.Sim
             if (to.x < 0)
             { // автоматическое место
                 int n0 = it.n; var probe = fe ? it : it.Copy();
+                if (d.cat == "pack" && src != dst && !dst.HasSpot(it) && it.CanFold) { probe.fold = true; if (!dst.HasSpot(probe)) { probe.fold = false; return Res.Err("Нет места"); } if (fe) equip[from.slot] = null; else src.Take(it.uid); dst.Add(probe); return Res.Ok(); }
                 if (!dst.HasSpot(it) && !dst.items.Any(o => o.id == it.id && o.n < d.stack && o != it)) return Res.Err("Нет места");
                 if (src == dst) return Res.Ok();
                 if (fe) { equip[from.slot] = null; dst.Add(probe); return Res.Ok(); }
@@ -191,6 +186,21 @@ namespace S20.Sim
             Detach(); dst.Place(it, to.x, to.y, to.r); return Res.Ok();
         }
         static bool Bag(string c) => c == "pockets" || c == "pack";
+        /// <summary>Ищет место рюкзаку: как есть, а если тесно, то свёрнутому.</summary>
+        static bool Squeeze(Grid g, Item pack, out int x, out int y, out int r)
+        {
+            if (g.FindSpot(pack, out x, out y, out r)) return true; if (!pack.CanFold) return false;
+            pack.fold = true; if (g.FindSpot(pack, out x, out y, out r)) return true; pack.fold = false; return false;
+        }
+        /// <summary>Сворачивает пустой рюкзак в 1 × 2 клетки или разворачивает его обратно.</summary>
+        public Res Fold(Loc from, Cont loot = null)
+        {
+            var g = GridOf(from.c, loot); var it = g?.Find(from.uid); if (it == null || it.hid) return Res.Err("Предмета уже нет");
+            if (it.d.cat != "pack") return Res.Err("Свернуть можно только рюкзак"); if (it.grid.items.Count > 0) return Res.Err("Сначала разберите рюкзак");
+            it.fold = !it.fold; if (it.fold || g.Fits(it, it.x, it.y, it.r)) return Res.Ok();
+            if (!g.FindSpot(it, out int x, out int y, out int r)) { it.fold = true; return Res.Err("Нет места, чтобы развернуть рюкзак"); }
+            it.x = x; it.y = y; it.r = r; return Res.Ok();
+        }
         /// <summary>Поменяется ли предмет местами с теми, на которые его тащат. Ничего не двигает.</summary>
         public bool CanSwap(Loc from, Loc to, Cont loot = null)
         {
@@ -205,7 +215,7 @@ namespace S20.Sim
         /// </summary>
         Res Swap(Loc from, Loc to, Item it, Grid src, Grid dst, bool dry)
         {
-            var no = Res.Err("Не помещается"); int tw = to.r != 0 ? it.d.h : it.d.w, th = to.r != 0 ? it.d.w : it.d.h;
+            var no = Res.Err("Не помещается"); int tw = to.r != 0 ? it.BH : it.BW, th = to.r != 0 ? it.BW : it.BH;
             if (to.x < 0 || to.y < 0 || to.x + tw > dst.w || to.y + th > dst.h) return no;
             var under = dst.Under(it, to.x, to.y, to.r); if (under.Count == 0) return no;
             if (under.Any(o => o.hid)) return Res.Err("Сначала осмотрите");
@@ -214,14 +224,14 @@ namespace S20.Sim
                 var o = under[0]; if (under.Count > 1) return no;
                 var bad = CheckSlot(from.slot, o); if (bad != null) return bad;
                 if (dry) return Res.Ok();
-                dst.Take(o.uid); dst.Place(it, to.x, to.y, to.r); o.r = 0; equip[from.slot] = o; return Res.Ok();
+                dst.Take(o.uid); dst.Place(it, to.x, to.y, to.r); o.r = 0; o.fold = false; equip[from.slot] = o; return Res.Ok();
             }
             if (under.Any(o => o.grid != null && (o.grid == src || o.grid.items.Count > 0))) return Res.Err("Сначала разберите рюкзак");
             var moved = under.Append(it).Select(o => (o, o.x, o.y, o.r)).ToList(); List<Item> a = src.items, b = dst.items;
             int fx = it.x, fy = it.y, fw = it.W, fh = it.H; bool ok = true;
             src.items = new List<Item>(a); if (src != dst) dst.items = new List<Item>(b);
             src.Take(it.uid); foreach (var o in under) dst.Take(o.uid); dst.Place(it, to.x, to.y, to.r);
-            var rest = under.OrderByDescending(o => o.d.w * o.d.h).ToList();
+            var rest = under.OrderByDescending(o => o.W * o.H).ToList();
             for (int i = 0; i < rest.Count; i++) { var o = rest[i]; int x = fx + o.x - to.x, y = fy + o.y - to.y; if (x >= fx && y >= fy && x + o.W <= fx + fw && y + o.H <= fy + fh && src.Fits(o, x, y, o.r)) { src.Place(o, x, y, o.r); rest.RemoveAt(i--); } }
             foreach (var o in rest) if (!Near(src, o, fx, fy, fw, fh)) { ok = false; break; }
             if (ok && !dry) return Res.Ok();
@@ -232,9 +242,9 @@ namespace S20.Sim
         static bool Near(Grid g, Item o, int fx, int fy, int fw, int fh)
         {
             int bx = -1, by = 0, br = 0; double best = double.PositiveInfinity;
-            for (int k = 0, turns = o.d.w == o.d.h ? 1 : 2; k < turns; k++)
+            for (int k = 0, turns = o.BW == o.BH ? 1 : 2; k < turns; k++)
             {
-                int r = k == 0 ? o.r : o.r != 0 ? 0 : 1, w = r != 0 ? o.d.h : o.d.w, h = r != 0 ? o.d.w : o.d.h;
+                int r = k == 0 ? o.r : o.r != 0 ? 0 : 1, w = r != 0 ? o.BH : o.BW, h = r != 0 ? o.BW : o.BH;
                 for (int y = 0; y + h <= g.h; y++) for (int x = 0; x + w <= g.w; x++)
                     {
                         bool inside = x >= fx && y >= fy && x + w <= fx + fw && y + h <= fy + fh; double q = inside ? (y - fy) * 0.01 + (x - fx) * 0.001 + k * 0.0001 : 10 + Math.Abs(x - fx) + Math.Abs(y - fy) + k * 0.5;
@@ -306,14 +316,14 @@ namespace S20.Sim
         List<Grid> CraftGrids() { var g = new List<Grid> { stash }; g.AddRange(Bags()); return g; }
         /// <summary>Сколько ресурса качеством не ниже tier.</summary>
         public int ResCount(string b, int tier) => Inv.Count(CraftGrids(), o => o.d.@base == b && o.d.cat == "res" && o.d.tier >= tier);
-        public double CraftCost(string key, int tier) => U.Round(Data.craftEnergy[tier] * (1 - Node("craft", key, tier).mastery * 0.02));
+        public double CraftCost(string key, int tier) => U.Round(Data.craftEnergy[tier] * (1 - Node(key, tier).mastery * 0.02));
         public Res Craft(string key, int tier, string b, double now = -1, Func<double> rnd = null)
         {
             if (now < 0) now = U.Now(); rnd ??= new Random().NextDouble;
             if (!Data.recipes.TryGetValue(key, out var r) || r.@out[tier] == null || !r.@out[tier].Contains(b)) return Res.Err("Нет такого рецепта");
-            var nd = Node("craft", key, tier); double cost = CraftCost(key, tier);
+            var nd = Node(key, tier); double cost = CraftCost(key, tier);
             if (bench < tier) return Res.Err($"Нужен верстак {tier} уровня");
-            if (!nd.open) return Res.Err($"Нужен узел «{Data.classes[key]}: {Data.tiers[tier].name}» в ветке ремесла");
+            if (!nd.open) return Res.Err($"Нужен узел «{Data.classes[key]}: {Data.tiers[tier].name}» на доске ремесла");
             if (EnergyNow(now) < cost) return Res.Err("Не хватает энергии");
             if (r.inputs.Any(i => ResCount(i.@base, tier) < i.need)) return Res.Err("Не хватает ресурсов");
             string id = b + "_" + tier; var item = new Item(id); var g = CraftGrids().FirstOrDefault(x => x.HasSpot(item));
@@ -325,7 +335,7 @@ namespace S20.Sim
                 if (rnd() < nd.mastery * 0.03) { Inv.Give(stash, bs + "_" + tier, 1); back++; }
             }
             energy = EnergyNow(now) - cost; energyAt = now; g.Add(item);
-            return new Res { ok = true, id = id, back = back, up = AddFame("craft", key, tier, CRAFT_FAME[tier]) };
+            return new Res { ok = true, id = id, back = back, up = AddFame(key, tier, CRAFT_FAME[tier]) };
         }
         public int JunkCount(string id) => Inv.Count(CraftGrids(), o => o.id == id);
         public Res UpgradeBench()

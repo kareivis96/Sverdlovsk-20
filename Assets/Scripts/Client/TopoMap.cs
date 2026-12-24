@@ -51,8 +51,8 @@ namespace S20.Client
             this.map = map; float S = (float)map.size; Color H(string c) => V3.Hex(c); var ink = H("#2b2620"); var paper = H("#ece3c8"); var c = new Raster(S > 300 ? 1500 : 1024, S, paper);
             foreach (var p in map.props) if (p.t == "spruce" || p.t == "pine" || p.t == "birch") c.Disc(p.x, p.y, 4.6, H("#b9cd97"));
             // Горизонтали
-            var n = new Noise((map.seed & 0xfff) + 41); const float st = 3; int N = (int)(S / st) + 1; double thin = S > 300 ? 1.35 : 1; var h = new double[N, N]; for (int j = 0; j < N; j++) for (int i = 0; i < N; i++) h[i, j] = n.At(i * st / 95, j * st / 95, 3); var P = new List<(double x, double y)>(); int q = 0;
-            for (double lv = .18; lv < .9; lv += .045, q++) for (int j = 0; j < N - 1; j++) for (int i = 0; i < N - 1; i++)
+            const float st = 3; const double STEP = 1.5; int N = (int)(S / st) + 1; double thin = S > 300 ? 1.35 : 1, lo = 1e9, hi = -1e9; var h = new double[N, N]; for (int j = 0; j < N; j++) for (int i = 0; i < N; i++) { double v = h[i, j] = map.land.At(i * st, j * st); lo = Math.Min(lo, v); hi = Math.Max(hi, v); } var P = new List<(double x, double y)>(); int q = (int)Math.Ceiling(lo / STEP);
+            for (double lv = q * STEP + .01; lv < hi; lv += STEP, q++) for (int j = 0; j < N - 1; j++) for (int i = 0; i < N - 1; i++)
                     {
                         double a = h[i, j], b = h[i + 1, j], d = h[i + 1, j + 1], e = h[i, j + 1]; P.Clear(); if (a > lv != b > lv) P.Add((i + (lv - a) / (b - a), j)); if (b > lv != d > lv) P.Add((i + 1, j + (lv - b) / (d - b))); if (e > lv != d > lv) P.Add((i + (lv - e) / (d - e), j + 1)); if (a > lv != e > lv) P.Add((i, j + (lv - a) / (e - a)));
                         for (int k = 0; k + 1 < P.Count; k += 2) c.Seg(P[k].x * st, P[k].y * st, P[k + 1].x * st, P[k + 1].y * st, (q % 4 != 0 ? .22 : .45) * thin, H("#b98550"), .75f);

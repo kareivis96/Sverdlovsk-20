@@ -9,7 +9,8 @@ using UnityEngine.Rendering;
 namespace S20.Client
 {
     /// <summary>Что показывает фигура в этом кадре.</summary>
-    public struct Pose { public double x, y, yaw, vx, vy, speed; public float roll, reload, fireT, meleeT, hurtT, hunch, headTilt, wind, fall; public bool sprint, dead, crawl, beast, using_, sit; /// <summary>Поворот головы в сторону собеседника.</summary>
+    public struct Pose { public double x, y, z, yaw, vx, vy, speed; /// <summary>Наклон оружия вверх, присед от 0 до 1, наклон в сторону.</summary>
+        public float pitch, crouch, lean; public float roll, reload, fireT, meleeT, hurtT, hunch, headTilt, wind, fall; public bool sprint, dead, crawl, beast, using_, sit; /// <summary>Поворот головы в сторону собеседника.</summary>
         public float look; }
     /// <summary>Точки оружия в сантиметрах модели.</summary>
     public sealed class GunMeta
@@ -32,6 +33,16 @@ namespace S20.Client
         /// <summary>Поворот с порядком осей XYZ, как в three.js.</summary>
         protected static Quaternion Euler(Vector3 e) => Quaternion.AngleAxis(e.x * Mathf.Rad2Deg, Vector3.right) * Quaternion.AngleAxis(e.y * Mathf.Rad2Deg, Vector3.up) * Quaternion.AngleAxis(e.z * Mathf.Rad2Deg, Vector3.forward);
         protected static float Lerp(float a, float b, float t) => a + (b - a) * t;
+        /// <summary>Ставит фигуру на землю. lay: насколько она лежит вдоль склона.</summary>
+        protected void Place(in Pose s, float lay = 0) => root.SetPositionAndRotation(V3.At(s.x, s.y, s.z), lay > 0 ? V3.Lay(s.x, s.y, s.yaw, lay) : V3.Yaw(s.yaw));
+        /// <summary>Рука от плеча s тянется кистью в точку t, локоть уходит в сторону pole. Плечо и предплечье держат общую ось сгиба, чтобы грани блоков не перекручивались.</summary>
+        protected static void Bend(Node u, Node f, Node h, Vector3 s, Vector3 t, Vector3 pole, float l1, float l2)
+        {
+            var d = t - s; float D = d.magnitude, max = (l1 + l2) * .995f; if (D > max) { d *= max / D; D = max; t = s + d; }
+            float a = Mathf.Acos(Mathf.Clamp((l1 * l1 + D * D - l2 * l2) / (2 * l1 * D), -1, 1)); d.Normalize(); pole = (pole - d * Vector3.Dot(pole, d)).normalized; var ax = Vector3.Cross(pole, d); var e = s + d * (Mathf.Cos(a) * l1) + pole * (Mathf.Sin(a) * l1);
+            Quaternion Turn(Vector3 v) => Quaternion.LookRotation(ax, -v.normalized); // ось z узла вдоль оси сгиба, ось y против направления кости
+            u.pos = s; u.Turn(Turn(e - s)); f.pos = e; var q = Turn(t - e); f.Turn(q); h.pos = t; h.Turn(q);
+        }
 
         protected readonly Lib lib; public readonly Transform root; public readonly Material mat; protected Node[] all; bool shadow = true;
         /// <summary>Нога, коснувшаяся земли в этом кадре, или −1.</summary>
@@ -39,7 +50,9 @@ namespace S20.Client
         protected Rig(Lib lib, Material mat, Transform parent, string name, float size) { this.lib = lib; this.mat = mat; root = new GameObject(name).transform; root.SetParent(parent, false); root.localScale = Vector3.one * size; }
         public abstract void Update(float dt, in Pose s);
         protected void Flush() { foreach (var n in all) n.Apply(); }
-        public void SetShadow(bool on) { if (shadow == on) return; shadow = on; foreach (var n in all) if (n.mr) n.mr.shadowCastingMode = on ? ShadowCastingMode.On : ShadowCastingMode.Off; }
+        public void SetShadow(bool on) { if (shadow == on) return; shadow = on; Cast(on ? ShadowCastingMode.On : ShadowCastingMode.Off); }
+        /// <summary>Своё тело игрок видит только как тень.</summary>
+        public void Cast(ShadowCastingMode m) { foreach (var n in all) if (n.mr) n.mr.shadowCastingMode = m; }
         public void Destroy() => UnityEngine.Object.Destroy(root.gameObject);
     }
 
@@ -56,7 +69,7 @@ namespace S20.Client
         }
         public override void Update(float dt, in Pose s)
         {
-            t += dt; step = -1; root.SetPositionAndRotation(V3.At(s.x, s.y), V3.Yaw(s.yaw));
+            t += dt; step = -1; Place(s, 1);
             if (s.dead) { dead = Mathf.Min(1, dead + dt * 3); tilt.rot.x = dead * 1.45f; tilt.pos.y = dead * (dog ? .1f : .22f); body.pos.y = Lerp(h, .06f, dead); jaw.rot.z = -.3f; Flush(); return; }
             float v = (float)s.speed, run = Mathf.Clamp01((v - 2) / 4), go = Mathf.Clamp01(v), A = go * Lerp(.4f, .85f, run), was = phase; phase += v * dt * Lerp(4.2f, 2.6f, run) * (dog ? 1 : .8f); if (go > .5f && Mathf.FloorToInt(phase / Mathf.PI) != Mathf.FloorToInt(was / Mathf.PI)) step = 0;
             for (int i = 0; i < 4; i++) { bool f = i < 2; float q = phase + (run > .4f ? (f ? 0 : 2.4f) + i % 2 * .5f : i == 0 || i == 3 ? 0 : Mathf.PI); legs[i].rot.z = Mathf.Sin(q) * A + (f ? .05f : .2f); shins[i].rot.z = -(Mathf.Max(0, Mathf.Cos(q)) * A * .9f + (f ? .1f : .42f)); }
@@ -68,8 +81,10 @@ namespace S20.Client
     public sealed class Humanoid : Rig
     {
 
-        const float HIP = .95f, L1 = .28f, L2 = .25f, SCALE = 1.16f, GS = .0118f, TAU = Mathf.PI * 2; static readonly Vector3 SH = new Vector3(0, .45f, .205f);
+        const float HIP = .95f, L1 = .28f, L2 = .25f, SCALE = 1, GS = .0108f, TAU = Mathf.PI * 2; static readonly Vector3 SH = new Vector3(0, .45f, .205f);
         readonly Node tilt, hips, upper, lower, pelvis, torso, head, gun, gunMesh, pack; readonly Node[] uarm = new Node[2], farm = new Node[2], hand = new Node[2], thigh = new Node[2], shin = new Node[2], foot = new Node[2];
+        /// <summary>Ход шага в полных циклах: к нему привязано покачивание камеры.</summary>
+        public float Stride => phase / TAU;
         float phase, size, hy = HIP, avg = HIP, bank, dead, legYaw, time, backOff, pSprint, pCrouch, pReload, pRun, pTuck; double? yaw0; string outfitKey, gunKey = ""; int packTier; readonly float[][] sole = { new float[6], new float[6] };
 
         public Humanoid(Lib lib, Material mat, Transform parent, string kind = "bare", int tier = 1, int v = 0, float scale = 1) : base(lib, mat, parent, "Фигура", SCALE * scale)
@@ -100,13 +115,9 @@ namespace S20.Client
         /// <summary>Мировая точка модели оружия, координаты в сантиметрах модели.</summary>
         public Vector3 GunPoint(Vector3 p) => gunMesh.t.TransformPoint(new Vector3(p.x, p.y, -p.z));
         public Vector3 HeadPos => head.t.position;
-        /// <summary>Рука тянется кистью в точку, локоть уходит в сторону pole. Плечо и предплечье держат общую ось сгиба, чтобы грани блоков не перекручивались.</summary>
         void Arm(int i, Vector3 t, float poleY = -.5f, float poleZ = .4f, float poleX = -1)
         {
-            float z = i == 1 ? 1 : -1; var s = new Vector3(SH.x, SH.y, SH.z * z); var d = t - s; float D = d.magnitude, max = (L1 + L2) * .995f; if (D > max) { d *= max / D; D = max; t = s + d; }
-            float a = Mathf.Acos(Mathf.Clamp((L1 * L1 + D * D - L2 * L2) / (2 * L1 * D), -1, 1)); d.Normalize(); var pole = new Vector3(poleX, poleY, poleZ * z); pole = (pole - d * Vector3.Dot(pole, d)).normalized; var ax = Vector3.Cross(pole, d); var e = s + d * (Mathf.Cos(a) * L1) + pole * (Mathf.Sin(a) * L1);
-            Quaternion Turn(Vector3 v) => Quaternion.LookRotation(ax, -v.normalized); // ось z узла вдоль оси сгиба, ось y против направления кости
-            uarm[i].Turn(Turn(e - s)); farm[i].pos = e; var q = Turn(t - e); farm[i].Turn(q); hand[i].pos = t; hand[i].Turn(q);
+            float z = i == 1 ? 1 : -1; Bend(uarm[i], farm[i], hand[i], new Vector3(SH.x, SH.y, SH.z * z), t, new Vector3(poleX, poleY, poleZ * z), L1, L2);
         }
         /// <summary>Мах согнутой рукой. sw: −1 рука сзади, +1 спереди; e: 0 шаг, 1 спринт. Возвращает точку кисти и наклон предплечья.</summary>
         static (Vector3 p, float fore) Pump(int i, float sw, float e)
@@ -122,9 +133,9 @@ namespace S20.Client
 
         public override void Update(float dt, in Pose s)
         {
-            time += dt; step = -1; root.SetPositionAndRotation(V3.At(s.x, s.y), V3.Yaw(s.yaw)); if (s.dead) { Die(dt, s); Flush(); return; } if (dead > 0) { dead = 0; tilt.rot = tilt.pos = Vector3.zero; }
+            time += dt; step = -1; Place(s, s.dead ? 1 : 0); if (s.dead) { Die(dt, s); Flush(); return; } if (dead > 0) { dead = 0; tilt.rot = tilt.pos = Vector3.zero; }
             float k = Mathf.Min(1, dt * 12), fast = Mathf.Min(1, dt * 24), v = (float)s.speed, w = Mathf.Clamp01((v - 1.6f) / 2.2f), run = Mathf.Clamp01((v - 4.8f) / 1.8f), go = Mathf.Clamp01(v / .9f); bool rolling = s.roll >= 0; float tuck = rolling ? Gait.RollTuck(s.roll) : 0;
-            pSprint += ((s.sprint ? 1 : 0) - pSprint) * k; pReload += ((s.reload >= 0 ? 1 : 0) - pReload) * k; pCrouch += ((s.crawl ? 1 : 0) - pCrouch) * k; pRun += (run - pRun) * k; pTuck = tuck;
+            pSprint += ((s.sprint ? 1 : 0) - pSprint) * k; pReload += ((s.reload >= 0 ? 1 : 0) - pReload) * k; pCrouch += ((s.crawl ? 1 : 0) - pCrouch) * k; float cr = s.crouch; pRun += (run - pRun) * k; pTuck = tuck;
             // Ноги идут туда, куда движется тело; при движении назад шаг разворачивается
             float mv = v > .3f ? (float)U.AngDiff(s.yaw, Math.Atan2(s.vy, s.vx)) : 0, back = 1; if (Mathf.Abs(mv) > 1.75f) { back = -1; mv = (float)U.AngDiff(Math.PI, mv); }
             legYaw = Lerp(legYaw, rolling ? 0 : Mathf.Clamp(mv, -1.1f, 1.1f), Mathf.Min(1, dt * 9));
@@ -134,18 +145,18 @@ namespace S20.Client
             lower.rot.y = -legYaw - c * .14f * pRun; float low = 9;
             for (int i = 0; i < 2; i++)
             {
-                float z = i == 1 ? 1 : -1, st = 1 - go; var q = Gait.Leg(f + i * .5f, w, pRun, go); float hip = q.hip + st * (i == 1 ? -.13f : .2f) + pCrouch * .6f, knee = Mathf.Max(.02f, q.knee + st * (i == 1 ? .16f : .2f) + pCrouch * .9f), ft = Mathf.Clamp(q.foot - hip + knee, -1, .65f);
+                float z = i == 1 ? 1 : -1, st = 1 - go; var q = Gait.Leg(f + i * .5f, w, pRun, go); float hip = q.hip * (1 - cr * .35f) + st * (i == 1 ? -.13f : .2f) + pCrouch * .6f + cr * (i == 1 ? .75f : 1.35f), knee = Mathf.Max(.02f, q.knee * (1 - cr * .35f) + st * (i == 1 ? .16f : .2f) + pCrouch * .9f + cr * (i == 1 ? 1.95f : 1.8f)), ft = Mathf.Clamp(q.foot - hip + knee, -1, .65f);
                 if (tuck > 0) { hip = Lerp(hip, i == 1 ? 1.62f : 2, tuck); knee = Lerp(knee, i == 1 ? 1.95f : 2.35f, tuck); ft = Lerp(ft, -.4f, tuck); }
                 if (s.sit) { hip = 1.5f; knee = 1.45f; ft = 0; }
                 thigh[i].rot = new Vector3(-.035f * z * (1 - pRun), 0, hip); shin[i].rot = new Vector3(0, 0, -knee); foot[i].rot = new Vector3(0, 0, ft); var o = Sole(i); low = Mathf.Min(low, Mathf.Min(o[1], o[3]));
             }
             // Таз опускается ровно настолько, чтобы опорная стопа стояла на земле
             float h = -low + Gait.Flight(f, w, pRun) * go; if (s.sit) h = HIP - .45f; hy = rolling || s.sit ? h : Lerp(hy, h, fast); avg = Lerp(avg, hy, Mathf.Min(1, dt * 4)); hips.pos.y = hy;
-            float breathe = Mathf.Sin(time * 1.8f) * .008f, kick = Mathf.Max(0, 1 - s.fireT / .09f), hurt = Mathf.Max(0, 1 - s.hurtT / .22f); bool hasGun = meta != null && !meta.knife; float lean = (s.hunch + pCrouch * .95f) * .75f + pSprint * .36f + pRun * (1 - pSprint) * .12f + w * .05f;
+            float breathe = Mathf.Sin(time * 1.8f) * .008f, kick = Mathf.Max(0, 1 - s.fireT / .09f), hurt = Mathf.Max(0, 1 - s.hurtT / .22f); bool hasGun = meta != null && !meta.knife; float lean = (s.hunch + pCrouch * .95f) * .75f + cr * .22f + pSprint * .36f + pRun * (1 - pSprint) * .12f + w * .05f;
             upper.rot = new Vector3(Mathf.Sin(f * TAU) * .035f * go, c * Lerp(hasGun ? .045f : .12f, hasGun && !meta.pistol ? .2f : .3f, pSprint), Lerp(-lean - .03f + hurt * .12f, -.95f, tuck)); upper.pos.y = breathe; pelvis.rot.z = -lean * .3f * (1 - tuck);
             head.rot = new Vector3(s.headTilt, -upper.rot.y * .8f - s.look * .7f, Lerp(lean * .8f, -.65f, tuck));
             if (hasGun && meta.optic) PoseOptic(c); else if (hasGun) PoseGun(s, kick, c, f); else PoseHands(s, c);
-            if (rolling) Somersault(s.roll, tuck); else { tilt.rot = new Vector3(bank, 0, 0); tilt.pos *= 1 - fast; }
+            if (rolling) Somersault(s.roll, tuck); else { tilt.rot = new Vector3(bank + s.lean * .5f, 0, 0); tilt.pos *= 1 - fast; }
             pack.pos.x = -.15f + backOff; Flush();
         }
 
@@ -167,7 +178,7 @@ namespace S20.Client
             if (ps) { var R = Pump(1, c, 1); L = Pump(0, -c, 1).p; x = Lerp(x, R.p.x, low); y = Lerp(y, R.p.y, low); z = Lerp(z, R.p.z, low); rz = Lerp(rz, R.fore - .25f, low); }
             else { x = Lerp(x, .2f, low); y = Lerp(y, .17f + Mathf.Sin(f * TAU * 2) * .018f, low); z = Lerp(z, .13f + c * .03f, low); rx -= low * .12f; ry += low * (1.02f + c * .1f); rz = Lerp(rz, -.42f - c * .05f, low); }
             if (tk > 0) { x = Lerp(x, .2f, tk); y = Lerp(y, .2f, tk); z = Lerp(z, ps ? .08f : .13f, tk); rx *= 1 - tk; ry = Lerp(ry, 1.35f, tk); rz = Lerp(rz, .1f, tk); }
-            gun.pos = new Vector3(x, y, z); gun.rot = new Vector3(rx, ry, rz); var q = Euler(gun.rot); var gp = gun.pos; var g = meta.grip; Vector3 To(Vector2 p) => gp + q * new Vector3((p.x - g.x) * GS, (p.y - g.y) * GS, 0);
+            rz += s.pitch * (1 - low) * (1 - tk); gun.pos = new Vector3(x, y + s.pitch * .1f, z); gun.rot = new Vector3(rx, ry, rz); var q = Euler(gun.rot); var gp = gun.pos; var g = meta.grip; Vector3 To(Vector2 p) => gp + q * new Vector3((p.x - g.x) * GS, (p.y - g.y) * GS, 0);
             var T = To(meta.grip); Arm(1, new Vector3(T.x - .02f, T.y + .03f, T.z + .01f), -.9f, .5f, -.45f);
             if (rl > .3f && !ps) { float a = rt < .5f ? rt * 2 : 2 - rt * 2; T = To(meta.mag); Arm(0, new Vector3(Lerp(T.x, .05f, a * .8f), Lerp(T.y + .05f, .02f, a), Lerp(T.z - .02f, -.16f, a)), -.9f, .5f, -.3f); return; }
             T = To(meta.fore); var h = new Vector3(T.x - .01f, T.y - (ps ? 0 : .01f), T.z - .03f); if (ps) { h = Vector3.Lerp(h, L, low); h = Vector3.Lerp(h, new Vector3(.32f, .06f, -.14f), tk); } Arm(0, h, -.9f, .5f, -.3f);

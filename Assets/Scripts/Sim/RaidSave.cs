@@ -10,7 +10,7 @@ namespace S20.Sim
 
     public sealed partial class RaidRoom
     {
-        public const int SNAP = 1;
+        public const int SNAP = 2;
         /// <summary>Отпечаток карты. Если после обновления игры seed даёт другую карту, старая запись к ней не подойдёт.</summary>
         static string Print(MapData m) => $"{m.props.Count}.{m.walls.Count}.{m.conts.Count}.{m.spawns.Count}.{Math.Round(m.start.x * 100)}.{Math.Round(m.start.y * 100)}";
         static double R(double v) => Math.Round(v, 3);
@@ -19,11 +19,11 @@ namespace S20.Sim
         {
             var w = new SaveFormat.W(); w.Open('{').Key("v").Num(SNAP).Key("seed").Num(map.seed).Key("map").Str(Print(map)).Key("t").Num(R(t)).Key("ids").Num(ids).Key("rng").Num(rng.State).Key("warned").Num(warned).Key("probeT").Num(R(probeT)).Key("hootT").Num(R(hootT)).Key("probe").Num(probe?.id ?? -1);
             w.Key("profile").Raw(SaveFormat.ToJson(me.p));
-            w.Key("me").Open('{').Key("x").Num(R(me.x)).Key("y").Num(R(me.y)).Key("yaw").Num(R(me.yaw)).Key("hp").Num(R(me.hp)).Key("stam").Num(R(me.stam)).Key("burn").Num(R(me.burn)).Key("infect").Num(R(me.infect)).Key("active").Str(me.active).Key("area").Str(me.area?.key).Key("value").Num(R(me.entryValue)).Key("enterT").Num(R(me.enterT));
+            w.Key("me").Open('{').Key("x").Num(R(me.x)).Key("y").Num(R(me.y)).Key("z").Num(R(me.z)).Key("yaw").Num(R(me.yaw)).Key("pitch").Num(R(me.pitch)).Key("crouch").Num(R(me.crouch)).Key("hp").Num(R(me.hp)).Key("stam").Num(R(me.stam)).Key("burn").Num(R(me.burn)).Key("infect").Num(R(me.infect)).Key("active").Str(me.active).Key("area").Str(me.area?.key).Key("value").Num(R(me.entryValue)).Key("enterT").Num(R(me.enterT));
             if (me.heal != null) w.Key("healT").Num(R(me.heal.t)).Key("healR").Num(R(me.heal.rate));
             w.Key("buffs").Open('['); foreach (var b in me.buffs) w.Open('{').Key("id").Str(b.id).Key("t").Num(R(b.t)).Close('}'); w.Close(']');
-            w.Key("kills").Num(me.run.kills).Key("notes").Num(me.run.notes).Key("fame").Num(R(me.run.fame)).Key("dealt").Num(R(me.run.dealt));
-            w.Key("ups").Open('['); foreach (var u in me.run.ups) w.Open('{').Key("kind").Str(u.kind).Key("key").Str(u.key).Key("branch").Str(u.branch).Key("tier").Num(u.tier).Key("level").Num(u.level).Close('}'); w.Close(']').Close('}');
+            w.Key("kills").Num(me.run.kills).Key("notes").Num(me.run.notes).Key("dealt").Num(R(me.run.dealt));
+            w.Close('}');
             w.Key("npcs").Open('['); foreach (var n in npcs) Write(w, n); w.Close(']'); w.Key("conts").Open('['); foreach (var c in conts) Write(w, c); w.Close(']');
             w.Key("marks").Open('['); foreach (var m in marks) w.Open('{').Key("id").Num(m.id).Key("quest").Str(m.quest).Key("item").Str(m.item).Key("area").Str(m.area).Key("x").Num(R(m.x)).Key("y").Num(R(m.y)).Close('}'); w.Close(']');
             return w.Close('}').ToString();
@@ -39,7 +39,7 @@ namespace S20.Sim
         }
         static void Write(SaveFormat.W w, Cont c)
         {
-            w.Open('{').Key("id").Num(c.id).Key("type").Str(c.type).Key("name").Str(c.name).Key("x").Num(R(c.x)).Key("y").Num(R(c.y)).Key("rot").Num(R(c.rot)); if (c.tier != 0) w.Key("tier").Num(c.tier); if (c.area != null) w.Key("area").Str(c.area); if (c.body != null) w.Key("body").Str(c.body); if (c.born != 0) w.Key("born").Num(R(c.born));
+            w.Open('{').Key("id").Num(c.id).Key("type").Str(c.type).Key("name").Str(c.name).Key("x").Num(R(c.x)).Key("y").Num(R(c.y)).Key("rot").Num(R(c.rot)); if (c.tier != 0) w.Key("tier").Num(c.tier); if (c.area != null) w.Key("area").Str(c.area); if (c.body != null) w.Key("body").Str(c.body); if (c.born != 0) w.Key("born").Num(R(c.born)); if (c.z != null) w.Key("z").Num(R(c.z.Value));
             if (c.note >= 0) w.Key("note").Num(c.note); if (c.searched) w.Key("searched").Num(1); if (c.opened) w.Key("opened").Num(1); w.Key("w").Num(c.grid.w).Key("h").Num(c.grid.h).Key("items"); SaveFormat.Write(w, c.grid); w.Close('}');
         }
 
@@ -54,16 +54,16 @@ namespace S20.Sim
         {
             me = null; var map = gen((int)j.N("seed")); if (Print(map) != j.S("map")) return null; var r = new RaidRoom(map); var m = j["me"];
             r.t = j.N("t"); r.exitsOpen = r.t >= EXIT_OPEN; r.warned = j.I("warned"); r.probeT = j.N("probeT"); r.hootT = j.N("hootT");
-            me = r.AddPlayer(who, p); me.x = me.px = m.N("x"); me.y = me.py = m.N("y"); me.yaw = me.face = me.pface = me.input.yaw = m.N("yaw"); me.hp = Math.Min(100, m.N("hp")); me.stam = U.Clamp(m.N("stam"), 0, 100); me.burn = m.N("burn"); me.infect = m.N("infect"); me.entryValue = m.N("value"); me.enterT = m.N("enterT");
+            me = r.AddPlayer(who, p); me.x = me.px = m.N("x"); me.y = me.py = m.N("y"); me.z = me.pz = m.N("z"); me.yaw = me.face = me.pface = me.input.yaw = m.N("yaw"); me.pitch = me.input.pitch = m.N("pitch"); me.crouch = me.pcrouch = m.N("crouch"); me.input.crouch = me.crouch > 0.5; me.hp = Math.Min(100, m.N("hp")); me.stam = U.Clamp(m.N("stam"), 0, 100); me.burn = m.N("burn"); me.infect = m.N("infect"); me.entryValue = m.N("value"); me.enterT = m.N("enterT");
             string act = m.S("active"); if (act != null && p.equip.TryGetValue(act, out var held) && held != null) me.active = act; string ar = m.S("area"); me.area = map.areas.Find(a => a.key == ar);
             if (m.Has("healT")) me.heal = new HealState { t = m.N("healT"), rate = m.N("healR") }; foreach (var b in m["buffs"].arr) if (Data.items.TryGetValue(b.S("id") ?? "", out var d) && d.buff != null) me.buffs.Add(new Buff { id = d.id, buff = d.buff, t = b.N("t"), dur = d.dur });
-            me.run = new RunStats { kills = m.I("kills"), notes = m.I("notes"), fame = m.N("fame"), dealt = m.N("dealt") }; foreach (var u in m["ups"].arr) me.run.ups.Add(new Up { kind = u.S("kind"), key = u.S("key"), branch = u.S("branch"), tier = u.I("tier"), level = u.I("level") });
+            me.run = new RunStats { kills = m.I("kills"), notes = m.I("notes"), dealt = m.N("dealt") };
 
             r.npcs.Clear(); foreach (var o in j["npcs"].arr) { var n = ReadNpc(r, o, me); if (n != null) r.npcs.Add(n); }
             r.conts.Clear(); foreach (var o in j["conts"].arr)
             {
                 var c = new Cont { id = o.I("id"), type = o.S("type"), name = o.S("name"), x = o.N("x"), y = o.N("y"), rot = o.N("rot"), tier = o.I("tier"), area = o.S("area"), body = o.S("body"), born = o.N("born"), note = o.I("note", -1), searched = o.I("searched") != 0, opened = o.I("opened") != 0, grid = new Grid(o.I("w", 8), o.I("h", 8)) };
-                if (c.note >= Data.notes.Count) c.note = -1; SaveFormat.ReadGrid(c.grid, o["items"]); r.conts.Add(c);
+                if (o.Has("z")) c.z = o.N("z"); if (c.note >= Data.notes.Count) c.note = -1; SaveFormat.ReadGrid(c.grid, o["items"]); r.conts.Add(c);
             }
             int pr = j.I("probe", -1); r.probe = r.conts.Find(c => c.id == pr);
             foreach (var o in j["marks"].arr) if (Data.items.ContainsKey(o.S("item") ?? "")) r.marks.Add(new Mark { id = o.I("id"), quest = o.S("quest"), item = o.S("item"), area = o.S("area"), who = who, x = o.N("x"), y = o.N("y") });

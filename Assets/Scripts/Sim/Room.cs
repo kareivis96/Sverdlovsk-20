@@ -8,58 +8,88 @@ namespace S20.Sim
     /// <summary>Событие для клиента: звук, вспышка, сообщение. Заполнены только поля, нужные этому виду.</summary>
     public sealed class Ev
     {
-        public string t, who, type, cls, @base, cat, kind, id, name, icon, text, title, rig; public double x, y, yaw, dx, dy, dmg, dur, fx, fy, r, fame; public bool hasFrom, silent, npc, player, byPlayer, blood, big, siren;
+        public string t, who, type, cls, @base, cat, kind, id, name, icon, text, title, rig, zone; public double x, y, yaw, dx, dy, dmg, dur, fx, fy, r; public bool hasFrom, silent, npc, player, byPlayer, blood, big, siren;
+        /// <summary>Высота события. Не число, если оно на земле.</summary>
+        public double z = double.NaN, pitch, dz, nx, ny, nz = 1; /// <summary>Подброс прицела после выстрела игрока, радианы.</summary>
+        public double kickP, kickY;
         public int tier, i, prog, n; public Up up; public Summary summary;
     }
-    public sealed class Summary { public string result, exit, by; public double time, fame, gain; public int kills, notes; public List<Up> ups; }
-    public sealed class PlayerInput { public double mx, my, yaw; public bool sprint, fire, aim; }
+    public sealed class Summary { public string result, exit, by; public double time, gain; public int kills, notes; }
+    /// <summary>pitch: вверх больше нуля. lean: −1 влево, 1 вправо.</summary>
+    public sealed class PlayerInput { public double mx, my, yaw, pitch, lean; public bool sprint, fire, aim, jump, crouch; }
     public sealed class RollState { public double t, T, dx, dy; }
     public sealed class ReloadState { public double t, total; public string ammo; }
-    public sealed class UseState { public double t, total; public string id; }
+    /// <summary>it: какую именно стопку тратим и из какой сетки g, cont: ящик или тело, если сетка там. Без них берётся любая такая вещь из карманов и рюкзака.</summary>
+    public sealed class UseState { public double t, total; public string id; public Item it; public Grid g; public Cont cont; }
     public sealed class HealState { public double t, rate; }
-    public sealed class RunStats { public int kills, notes; public double fame, dealt; public List<Up> ups = new List<Up>(); }
-    public sealed class ExitState { public Exit e; public string block; public double t; }
+    public sealed class RunStats { public int kills, notes; public double dealt; }
+    /// <summary>Окно, в круге которого стоит игрок. on: игрок нажал кнопку, идёт отсчёт.</summary>
+    public sealed class ExitState { public Exit e; public string block; public double t; public bool on; }
 
     public abstract class Ent : Pt
     {
         public string id, faction; public double vx, vy, yaw, face, hp = 100, maxhp = 100, speed, fireT = 9, meleeT = 9, hurtT = 9, deadT, r = Room.PLAYER_R; public bool dead, sprint;
         /// <summary>Состояние прошлого шага: клиент плавно ведёт фигуру между двумя шагами.</summary>
         public double px, py, pface, proll;
+        /// <summary>Высота ступней, наклон взгляда, присед от 0 до 1.</summary>
+        public double z, pz, pitch, crouch, pcrouch;
         public abstract double Prot { get; }
+        public virtual double Tall => U.Lerp(Room.TALL, Room.TALL_LOW, crouch);
+        /// <summary>Точка между головой и поясом, в неё целятся.</summary>
+        public virtual double Chest => z + Tall * 0.72;
+        public virtual double Top => z + Tall - 0.16;
     }
     public sealed class Player : Ent
     {
+        /// <summary>vz: скорость по высоте. ads: насколько оружие поднято к глазам. low: сколько ещё оно опущено после бега. lean: сдвиг головы вбок, метры. cone: текущий разброс, радианы.</summary>
+        public double vz, ads, pads, low, lean, plean, cone, fell, stepT; public bool air, held, queued, jumped, wet;
         public Profile p; public PlayerInput input = new PlayerInput(); public Derived st; public double stam = 100, stamWait, cd, bloom, burn, dryT, slow, infect, entryValue, enterT; public string active = "w1", anomaly;
         public RollState roll; public ReloadState reload; public UseState use; public HealState heal; public List<Buff> buffs = new List<Buff>(); public Cont open; public Area area; public ExitState exit; public bool gone; public Summary summary; public bool saved; public RunStats run = new RunStats();
         public override double Prot => p.Derive(buffs).prot;
+        /// <summary>Глаза игрока. Отсюда смотрит камера и летят пули.</summary>
+        public (double x, double y, double z) Eye => (x - Math.Sin(yaw) * lean, y + Math.Cos(yaw) * lean, z + U.Lerp(Room.EYE, Room.EYE_LOW, crouch) - Math.Abs(lean) * 0.12);
     }
     public sealed class Npc : Ent
     {
         public int nid; public string type, gunId, state = "idle", area, windKind; public EnemyDef d; public ItemDef gun; public int mag, burst, pi; public LostKit kit; public Pt home, last, dest, pd; public double roam; public Ent target; public List<Pt> path; public double? loopA;
+        /// <summary>errP: ошибка наводки по высоте. focus: насколько стрелок пристрелялся по цели.</summary>
+        public double errP, focus;
         public double aware, lostT, react, err, errT, cd, reload, strafe = 1, strafeT, wait, pathT, think, wind, special, cloak = 1, revealT, alertT, stuck; public (double dx, double dy, double v, double t)? charge; public bool queue, hunt, vis, hitOnce, side;
         public override double Prot => d.prot;
+        public bool Beast => d.rig == "dog" || d.rig == "hog";
+        public override double Tall => (d.rig == "dog" ? 0.85 : d.rig == "hog" ? 1.15 : d.crawl ? 1.35 : U.Lerp(1.8, 1.25, crouch)) * (Beast ? 1 : d.scale);
+        public double EyeZ => z + (d.rig == "dog" ? 0.7 : d.rig == "hog" ? 0.85 : Tall - 0.18);
     }
-    public sealed class Cont : Pt { public int id, tier, stamp, note = -1; public string type, name, area, body; public double rot, revT, born; public Grid grid; public bool searched, opened; }
+    public sealed class Cont : Pt { public int id, tier, stamp, note = -1; public string type, name, area, body; public double rot, revT, born; public Grid grid; public bool searched, opened; /// <summary>Высота, если вещь лежит не на земле.</summary>
+        public double? z; }
     public sealed class Mark : Pt { public int id; public string quest, item, area, who; }
     public sealed class Near { public string kind, label; public Cont cont; public Mark mark; public Act act; public bool empty; public Pt At => cont != null ? cont : mark != null ? mark : act; }
-    public sealed class Bullet { public double x, y, x0, y0, dx, dy, v, d, max, eff, dmg, pen; public Ent src; public int id, tier; public bool low, dead; public string cls; }
-    public struct Hurt { public string kind; public Ent src; public double pen, x, y, dx, dy; public bool at; }
+    public sealed class Bullet { public double x, y, z, x0, y0, z0, dx, dy, dz, v, d, max, eff, dmg, pen; public Ent src; public int id, tier; public bool dead; public string cls; }
+    public struct Hurt { public string kind, zone; public Ent src; public double pen, x, y, z, dx, dy; public bool at; }
 
     public abstract class Room
     {
-        public const double PLAYER_R = 0.42, WALK = 4.3, SPRINT = 7, ROLL_T = 0.6, ROLL_V = 8.2, ROLL_COST = 24, SPRINT_COST = 13, STAM_REGEN = 17;
+        /// <summary>Насколько можно отойти от ящика, пока применяешь вещь из него, метры.</summary>
+        public const double USE_REACH = 3.2;
+        public const double PLAYER_R = 0.42, WALK = 4.2, SPRINT = 6.9, ROLL_T = 0.36, ROLL_V = 9, ROLL_COST = 22, SPRINT_COST = 13, STAM_REGEN = 17;
+        /// <summary>Тело от первого лица: рост, глаза, ширина плеч, высота шага, прыжок.</summary>
+        public const double TALL = 1.8, TALL_LOW = 1.05, EYE = 1.66, EYE_LOW = 0.93, BODY_R = 0.34, STEP = 0.42, GRAVITY = 15, JUMP_V = 5.3, JUMP_COST = 9, LEAN = 0.38;
         public readonly MapData map; public readonly Space space; public double t; public readonly Rng rng; public string kind => map.kind;
         public readonly Dictionary<string, Player> players = new Dictionary<string, Player>(); public List<Npc> npcs = new List<Npc>(); public List<Bullet> bullets = new List<Bullet>(); public List<Cont> conts = new List<Cont>(); public List<Ev> events = new List<Ev>();
         protected int ids = 1;
 
         protected Room(MapData map) { this.map = map; space = map.space; rng = new Rng(unchecked((uint)((long)map.seed * 7919))); }
         public void Emit(Ev e) => events.Add(e);
+        public double Ground(double x, double y) => map.land.At(x, y);
+        public double ZOf(Cont c) => c.z ?? Ground(c.x, c.y);
+        /// <summary>Ставит сущность на землю в новой точке. Нужен проверкам и возвращению в рейд.</summary>
+        public void Drop(Ent e) { e.px = e.x; e.py = e.y; e.z = e.pz = Ground(e.x, e.y); if (e is Player p) { p.vz = 0; p.air = false; } }
         public int Id() => ids++;
 
         public Player AddPlayer(string id, Profile p)
         {
             var s = map.start; var pl = new Player { id = id, faction = "player", p = p, x = s.x, y = s.y, yaw = map.startYaw ?? Math.Atan2(map.size / 2 - s.y, map.size / 2 - s.x), active = p.Armed("w1") ? "w1" : p.Armed("w2") ? "w2" : p.equip["knife"] != null ? "knife" : p.equip["w1"] != null ? "w1" : "w2" };
-            pl.input.yaw = pl.face = pl.pface = pl.yaw; pl.px = pl.x; pl.py = pl.y; players[id] = pl; return pl;
+            pl.input.yaw = pl.face = pl.pface = pl.yaw; Drop(pl); players[id] = pl; return pl;
         }
         public Item Weapon(Player pl) => pl.p.equip[pl.active];
 
@@ -67,8 +97,9 @@ namespace S20.Sim
         public void SelectSlot(Player pl, string slot)
         {
             if (pl.dead || pl.p.equip[slot] == null || pl.active == slot) return;
-            pl.active = slot; pl.reload = null; pl.use = null; pl.cd = Math.Max(pl.cd, 0.35); Emit(new Ev { t = "swap", who = pl.id, x = pl.x, y = pl.y });
+            pl.active = slot; pl.reload = null; pl.use = null; pl.ads = 0; pl.queued = false; pl.cd = Math.Max(pl.cd, 0.45); Emit(new Ev { t = "swap", who = pl.id, x = pl.x, y = pl.y });
         }
+        /// <summary>Рывок: короткий бросок в сторону движения. Помогает уйти от броска зверя и вырваться из «Отвеса».</summary>
         public void StartRoll(Player pl)
         {
             if (pl.dead || pl.roll != null || pl.stam < ROLL_COST || (kind == "bar" && pl.use != null)) return;
@@ -97,14 +128,18 @@ namespace S20.Sim
             int need = it.d.mag - it.mag, left = Inv.Consume(g, id, need); it.mag += need - left; it.magId = id; pl.reload = null;
         }
         public void UseQuick(Player pl, int i) { if (pl.dead || i < 0 || i >= pl.p.Derive(pl.buffs).quick || i >= pl.p.quick.Length) return; if (pl.p.quick[i] != null) UseItem(pl, pl.p.quick[i]); }
-        public bool UseItem(Player pl, string id)
+        /// <summary>Начинает применять вещь. it и cont заданы, когда игрок выбрал стопку в сетке: своей, ящика или тела.</summary>
+        public bool UseItem(Player pl, string id, Item it = null, Grid g = null, Cont cont = null)
         {
-            if (!Data.items.TryGetValue(id, out var d) || (d.cat != "med" && d.cat != "food") || pl.use != null || pl.roll != null || Inv.Count(pl.p.Bags(), o => o.id == id) == 0) return false;
-            pl.use = new UseState { id = id, total = d.use }; pl.reload = null; Emit(new Ev { t = "use", who = pl.id, cat = d.cat, x = pl.x, y = pl.y }); return true;
+            if (!Data.items.TryGetValue(id, out var d) || (d.cat != "med" && d.cat != "food") || pl.dead || pl.use != null || pl.roll != null || (it == null && Inv.Count(pl.p.Bags(), o => o.id == id) == 0)) return false;
+            pl.use = new UseState { id = id, total = d.use, it = it, g = g, cont = cont }; pl.reload = null; Emit(new Ev { t = "use", who = pl.id, cat = d.cat, id = id, x = pl.x, y = pl.y }); return true;
         }
+        static bool Spend(Grid g, Item it) { if (g == null || !g.items.Contains(it)) return false; if (--it.n <= 0) g.Take(it.uid); return true; }
         void FinishUse(Player pl)
         {
-            var d = Data.items[pl.use.id]; pl.use = null; if (Inv.Consume(pl.p.Bags(), d.id, 1) > 0) return;
+            var u = pl.use; var d = Data.items[u.id]; pl.use = null; bool ok = false;
+            if (u.it != null) { ok = Spend(u.g, u.it); if (ok && u.cont != null) u.cont.stamp++; if (!ok) foreach (var g in pl.p.Bags()) if (Spend(g, u.it)) { ok = true; break; } }
+            if (!ok && Inv.Consume(pl.p.Bags(), d.id, 1) > 0) return;
             if (d.cat == "med") { pl.heal = new HealState { rate = d.heal / d.dur, t = d.dur }; pl.burn = 0; }
             else { pl.buffs.RemoveAll(b => b.id == d.id); pl.buffs.Add(new Buff { id = d.id, buff = d.buff, t = d.dur, dur = d.dur }); }
         }
@@ -113,31 +148,43 @@ namespace S20.Sim
         public void Step(double dt)
         {
             t += dt;
-            foreach (var pl in players.Values) { pl.px = pl.x; pl.py = pl.y; pl.pface = pl.face; pl.proll = pl.roll?.t ?? 0; }
-            foreach (var n in npcs) { n.px = n.x; n.py = n.y; n.pface = n.yaw; }
+            foreach (var pl in players.Values) { pl.px = pl.x; pl.py = pl.y; pl.pz = pl.z; pl.pface = pl.face; pl.pcrouch = pl.crouch; pl.plean = pl.lean; pl.pads = pl.ads; pl.proll = pl.roll?.t ?? 0; }
+            foreach (var n in npcs) { n.px = n.x; n.py = n.y; n.pz = n.z; n.pcrouch = n.crouch; n.pface = n.yaw; }
             foreach (var pl in players.Values) if (!pl.dead) StepPlayer(pl, dt);
             Update(dt); StepBullets(dt);
         }
         protected virtual void Update(double dt) { }
         public virtual void Noise(double x, double y, double R, Ent src) { }
+        /// <summary>Шаги и приземление. Слышны вблизи, на карте не отмечаются.</summary>
+        protected virtual void Footfall(Player p, double R) { }
         protected virtual void OnNpcHurt(Npc n, Hurt o) { }
         protected virtual void OnNpcDeath(Npc n, Hurt o) { }
         public virtual void OnPlayerDeath(Player p, Hurt o) { }
         public abstract Near Nearest(Player p);
+        /// <summary>Насколько взгляд отклонён от предмета, радианы. Бесконечность, если до него не достать или он в стороне. size: радиус предмета, wide: наибольшее расстояние.</summary>
+        protected double Gaze(Player p, Pt o, double z, double size, double far = 2.9)
+        {
+            var e = p.Eye; double dx = o.x - e.x, dy = o.y - e.y, dz = z - e.z, flat = U.Hypot(dx, dy), d = Math.Sqrt(flat * flat + dz * dz); if (flat > far || Math.Abs(dz) > 2.6) return double.PositiveInfinity;
+            double yaw = p.input.yaw, pitch = p.input.pitch, c = Math.Cos(pitch), dot = (dx * Math.Cos(yaw) * c + dy * Math.Sin(yaw) * c + dz * Math.Sin(pitch)) / Math.Max(0.01, d), a = Math.Acos(U.Clamp(dot, -1, 1)) - Math.Atan2(size, d);
+            // У самых ног смотреть точно не нужно
+            return a < 0.42 ? a : flat < 1.5 && Math.Abs(U.AngDiff(yaw, Math.Atan2(dy, dx))) < 0.6 ? 0.42 + a * 0.1 : double.PositiveInfinity;
+        }
 
         void StepPlayer(Player pl, double dt)
         {
             var i = pl.input; var st = pl.p.Derive(pl.buffs); var knife = pl.active == "knife" ? pl.p.equip["knife"]?.d : null;
-            pl.st = st; pl.yaw = i.yaw; pl.fireT += dt; pl.meleeT += dt; pl.hurtT += dt; pl.dryT -= dt; pl.cd -= dt; pl.bloom = Math.Max(0, pl.bloom - dt * 0.22); pl.slow = Math.Max(0, pl.slow - dt);
+            pl.st = st; pl.yaw = i.yaw; pl.pitch = U.Clamp(i.pitch, -1.5, 1.5); pl.fireT += dt; pl.meleeT += dt; pl.hurtT += dt; pl.dryT -= dt; pl.cd -= dt; pl.low -= dt; pl.bloom = Math.Max(0, pl.bloom - dt * 0.09); pl.slow = Math.Max(0, pl.slow - dt);
             if (pl.p.equip[pl.active] == null) { foreach (var k in new[] { "w1", "w2", "knife" }) if (pl.p.equip[k] != null) { pl.active = k; break; } pl.reload = null; }
-            if (i.fire) pl.sprint = false;
-
-            double L = U.Hypot(i.mx, i.my), dx = 0, dy = 0;
-            if (L > 0.01) { double c = Math.Cos(pl.yaw), s = Math.Sin(pl.yaw), k = 1 / Math.Max(1, L); dx = (c * i.my - s * i.mx) * k; dy = (s * i.my + c * i.mx) * k; L = Math.Min(1, L); }
-            // Спринт: персонаж смотрит только туда, куда бежит
-            pl.sprint = i.sprint && L > 0.1 && !i.fire && pl.use == null && st.over < 0.25 && (pl.sprint ? pl.stam > 0 : pl.stam > 12);
-            double v = (pl.sprint ? SPRINT : WALK) * st.speed * (knife != null ? 1 + knife.move : 1);
-            if (i.aim && !pl.sprint) v *= 0.6; if (pl.use != null) v *= 0.6; if (pl.slow > 0) v *= 0.4;
+            if (i.fire) pl.sprint = false; double fx = Math.Cos(pl.yaw), fy = Math.Sin(pl.yaw);
+            // Присед. Встать нельзя, пока над головой низко
+            bool tuck = i.crouch || (pl.crouch > 0.05 && space.Ceiling(pl.x, pl.y, 0.24, pl.z) < pl.z + TALL + 0.02); pl.crouch = U.Clamp(pl.crouch + (tuck ? dt : -dt) * 6.5, 0, 1);
+            double L = U.Hypot(i.mx, i.my), dx = 0, dy = 0, water = map.land.Water(pl.x, pl.y); pl.wet = water > 0.12 && pl.z < Ground(pl.x, pl.y) + 0.1;
+            // Спринт только вперёд, с небольшим отклонением в стороны
+            pl.sprint = i.sprint && i.my > 0.3 && !i.fire && !i.aim && !tuck && pl.crouch < 0.5 && !(pl.wet && water > 0.35) && pl.use == null && st.over < 0.25 && (pl.sprint ? pl.stam > 0 : pl.stam > 12);
+            double mx = pl.sprint ? i.mx * 0.45 : i.mx; if (L > 0.01) { double q = U.Hypot(mx, i.my), k = 1 / Math.Max(1, q); dx = (fx * i.my - fy * mx) * k; dy = (fy * i.my + fx * mx) * k; L = Math.Min(1, L); }
+            double v = (pl.sprint ? SPRINT : WALK) * st.speed * (knife != null ? 1 + knife.move : 1) * U.Lerp(1, 0.48, pl.crouch) * (i.my < -0.1 ? 0.8 : 1);
+            if (i.aim && !pl.sprint) v *= 0.62; if (pl.use != null) v *= 0.6; if (pl.slow > 0) v *= 0.4; if (pl.wet) v *= U.Lerp(0.85, 0.55, U.Smooth(0.1, 0.8, water));
+            if (!pl.air && L > 0.01) { var (gx, gy) = map.land.Slope(pl.x, pl.y); v *= 1 - U.Clamp((gx * dx + gy * dy) * 0.5, -0.06, 0.36); }
             if (pl.roll != null)
             {
                 pl.roll.t += dt; double k = 1 - pl.roll.t / ROLL_T * 0.35; pl.vx = pl.roll.dx * ROLL_V * k; pl.vy = pl.roll.dy * ROLL_V * k;
@@ -145,84 +192,141 @@ namespace S20.Sim
             }
             else
             {
-                double a = 1 - Math.Exp(-dt * 14); pl.vx += (dx * v - pl.vx) * a; pl.vy += (dy * v - pl.vy) * a;
+                double a = 1 - Math.Exp(-dt * (pl.air ? 2.2 : 13)); pl.vx += (dx * v - pl.vx) * a; pl.vy += (dy * v - pl.vy) * a;
                 pl.face = U.TurnTo(pl.face, pl.sprint ? Math.Atan2(dy, dx) : pl.yaw, (pl.sprint ? 12 : 20) * dt);
             }
             if (pl.sprint) { pl.stam -= SPRINT_COST * dt; pl.stamWait = 0.5; } else if ((pl.stamWait -= dt) <= 0) pl.stam += STAM_REGEN * st.stam * dt * (L != 0 ? 0.75 : 1);
-            pl.stam = U.Clamp(pl.stam, 0, 100); pl.x += pl.vx * dt; pl.y += pl.vy * dt; space.Resolve(pl, PLAYER_R); pl.speed = U.Hypot(pl.vx, pl.vy);
+            pl.stam = U.Clamp(pl.stam, 0, 100); pl.x += pl.vx * dt; pl.y += pl.vy * dt; double ox = pl.x, oy = pl.y; space.Slide(pl, BODY_R, pl.z, pl.z + pl.Tall, pl.air ? 0.26 : STEP); Vertical(pl, i, dt);
+            // Упёрся в стену: скорость гаснет в сторону стены
+            ox = pl.x - ox; oy = pl.y - oy; double push = U.Hypot(ox, oy); if (push > 1e-6) { ox /= push; oy /= push; double into = pl.vx * ox + pl.vy * oy; if (into < 0) { pl.vx -= ox * into; pl.vy -= oy * into; } }
+            pl.speed = U.Hypot(pl.vx, pl.vy); if (pl.sprint || pl.roll != null) pl.low = 0.2; Lean(pl, i, dt);
+            if (!pl.air && pl.speed > 0.8 && (pl.stepT -= dt * pl.speed) < 0) { pl.stepT = 2.4; Footfall(pl, pl.sprint ? 15 : pl.crouch > 0.5 ? 2 : 6.5); }
 
             if (pl.reload != null && (pl.reload.t += dt) >= pl.reload.total) FinishReload(pl);
+            if (pl.use?.cont != null && U.Dist(pl.use.cont, pl) > USE_REACH) pl.use = null; // отошёл от ящика, из которого лечился
             if (pl.use != null && (pl.use.t += dt) >= pl.use.total) FinishUse(pl);
             if (pl.heal != null) { pl.hp = Math.Min(100, pl.hp + pl.heal.rate * dt); if ((pl.heal.t -= dt) <= 0) pl.heal = null; }
             if (st.regen != 0) pl.hp = Math.Min(100, pl.hp + st.regen * dt);
             foreach (var b in pl.buffs) b.t -= dt; pl.buffs.RemoveAll(b => b.t <= 0);
             if (pl.burn > 0) { pl.burn -= dt; Damage(pl, 5 * dt, new Hurt { kind = "burn" }); }
-            if (i.fire && kind != "bar") Attack(pl, st);
+            var held = Weapon(pl)?.d; bool raise = i.aim && held != null && held.cat != "knife" && !pl.sprint && pl.roll == null && pl.use == null && pl.cd < 0.4 + (pl.fireT < 2 ? 9 : 0) && (held.cat == "optic" || pl.reload == null) && kind != "bar";
+            pl.ads = U.Clamp(pl.ads + (raise ? dt : -dt) / AdsTime(held), 0, 1); pl.cone = Cone(pl, st); if (i.fire && !pl.held) pl.queued = true; if (!i.fire && pl.cd > 0.16) pl.queued = false;
+            if ((i.fire || pl.queued) && kind != "bar") Attack(pl, st); pl.held = i.fire;
             if (pl.open != null && U.Dist(pl, pl.open) > 3.4) { pl.open = null; Emit(new Ev { t = "closeloot", who = pl.id }); }
         }
-        static double Bloom(string cls) => cls == "assault" ? 0.013 : cls == "smg" ? 0.011 : cls == "pistol" ? 0.018 : cls == "shotgun" ? 0.04 : 0.05;
+        /// <summary>Прыжок, падение, ступеньки. Опорой служит земля и верх любого предмета.</summary>
+        void Vertical(Player pl, PlayerInput i, double dt)
+        {
+            if (!i.jump) pl.jumped = false;
+            if (i.jump && !pl.jumped && !pl.air && pl.roll == null && pl.stam >= JUMP_COST && pl.slow <= 0) { pl.jumped = true; pl.air = true; pl.vz = JUMP_V * (pl.wet ? 0.7 : 1); pl.fell = 0; pl.stam -= JUMP_COST; pl.stamWait = 0.6; Emit(new Ev { t = "jump", who = pl.id, x = pl.x, y = pl.y, z = pl.z }); }
+            if (!pl.air)
+            {
+                double s = space.Support(pl.x, pl.y, BODY_R * 0.7, pl.z, STEP); if (s < pl.z - 0.55) { pl.air = true; pl.vz = 0; pl.fell = 0; }
+                else { double top = Math.Max(2.5, pl.speed * 1.3) * dt; pl.z = s > pl.z ? Math.Min(s, pl.z + Math.Max(top, (s - pl.z) * 0.35)) : Math.Max(s, pl.z - Math.Max(top, (pl.z - s) * 0.35)); return; }
+            }
+            pl.vz -= GRAVITY * dt; double roof = space.Ceiling(pl.x, pl.y, 0.24, pl.z); pl.z += pl.vz * dt; if (pl.vz > 0 && pl.z + pl.Tall > roof - 0.04) { pl.z = Math.Max(pl.pz, roof - 0.04 - pl.Tall); pl.vz = 0; }
+            double b = space.Support(pl.x, pl.y, BODY_R * 0.7, pl.z, pl.vz <= 0 ? 0.26 : 0.02); if (pl.vz > 0 || pl.z > b) { if (pl.vz > 0 && pl.z < b) pl.z = b; return; }
+            double hit = -pl.vz; pl.z = b; pl.vz = 0; pl.air = false; Emit(new Ev { t = "land", who = pl.id, x = pl.x, y = pl.y, z = pl.z, r = hit }); Footfall(pl, 4 + hit); if (hit > 9.5) Damage(pl, (hit - 9.5) * 11, new Hurt { kind = "fall" });
+        }
+        /// <summary>Наклон в сторону. Стена рядом не даёт вынести голову.</summary>
+        void Lean(Player pl, PlayerInput i, double dt)
+        {
+            double want = pl.sprint || pl.roll != null || pl.air ? 0 : U.Clamp(i.lean, -1, 1) * LEAN, side = Math.Sign(want != 0 ? want : pl.lean);
+            if (side != 0) { double free = space.Cast(pl.x, pl.y, pl.z + U.Lerp(EYE, EYE_LOW, pl.crouch) - 0.1, -Math.Sin(pl.yaw) * side, Math.Cos(pl.yaw) * side, 0, LEAN + 0.2) - 0.2; want = side * Math.Min(Math.Abs(want), Math.Max(0, free)); if (Math.Abs(pl.lean) > Math.Max(0, free)) pl.lean = side * Math.Max(0, free); }
+            double st = dt * LEAN * 6; pl.lean += U.Clamp(want - pl.lean, -st, st);
+        }
+        static double AdsTime(ItemDef d) => d == null ? 0.2 : d.cat == "optic" ? 0.22 : d.cls == "pistol" ? 0.15 : d.cls == "smg" ? 0.19 : d.cls == "sniper" ? 0.34 : 0.25;
+        /// <summary>Огонь очередями. Остальное оружие стреляет один раз на нажатие.</summary>
+        public static bool Auto(ItemDef d) => d.cls == "smg" || d.cls == "assault" || d.id == "glock_5";
+        /// <summary>Разброс в эту секунду. От бедра зависит от движения и стойки, через прицел остаётся малая часть.</summary>
+        double Cone(Player pl, Derived st)
+        {
+            var it = Weapon(pl); if (it == null || it.d.cat != "weapon") return 0; string c = it.d.cls; double s = it.d.spread, move = 1 + Math.Min(1.4, pl.speed / WALK) * 0.75 + (pl.air ? 1.2 : 0), hip = s * (c == "sniper" ? 5 : 1) * move * U.Lerp(1, 0.8, pl.crouch), sight = s * (c == "shotgun" ? 0.85 : c == "sniper" ? 0.09 : 0.15) * (1 + (move - 1) * 0.6);
+            return (U.Lerp(hip, sight, U.Smooth(0.35, 1, pl.ads)) + pl.bloom * U.Lerp(1, 0.35, pl.ads)) * (1 - st.aim);
+        }
+        static double Bloom(string cls) => cls == "assault" ? 0.0045 : cls == "smg" ? 0.0035 : cls == "pistol" ? 0.007 : cls == "shotgun" ? 0.012 : 0.02;
         void Attack(Player pl, Derived st)
         {
-            if (pl.cd > 0 || pl.roll != null || pl.use != null || pl.reload != null || Math.Abs(U.AngDiff(pl.face, pl.yaw)) > 0.35) return;
+            if (pl.cd > 0 || pl.low > 0 || pl.roll != null || pl.use != null || pl.reload != null) return;
             var it = Weapon(pl); if (it == null || it.d.cat == "optic") return; // в бинокль только смотрят
             if (pl.active == "knife")
             {
-                pl.cd = it.d.rate; pl.meleeT = 0; Emit(new Ev { t = "slash", who = pl.id, x = pl.x, y = pl.y });
-                for (int q = 0, c = npcs.Count; q < c; q++) { var n = npcs[q]; if (!n.dead && U.Dist(n, pl) < 1.9 + n.r && Math.Abs(U.AngDiff(pl.yaw, Math.Atan2(n.y - pl.y, n.x - pl.x))) < 0.9) Damage(n, it.d.dmg, new Hurt { kind = "melee", src = pl, pen = 0.4, at = true, x = n.x, y = n.y }); }
+                pl.queued = false; pl.cd = it.d.rate; pl.meleeT = 0; Emit(new Ev { t = "slash", who = pl.id, x = pl.x, y = pl.y });
+                for (int q = 0, c = npcs.Count; q < c; q++) { var n = npcs[q]; if (!n.dead && U.Dist(n, pl) < 1.7 + n.r && n.z < pl.z + 1.9 && n.z + n.Tall > pl.z - 0.6 && Math.Abs(U.AngDiff(pl.yaw, Math.Atan2(n.y - pl.y, n.x - pl.x))) < 0.7) Damage(n, it.d.dmg, new Hurt { kind = "melee", src = pl, pen = 0.4, at = true, x = n.x, y = n.y, z = n.Chest, dx = fx(pl), dy = fy(pl) }); }
                 return;
             }
+            if (!Auto(it.d) && !pl.queued) return; pl.queued = false;
             if (it.mag <= 0) { StartReload(pl); if (pl.reload == null && pl.dryT < 0.9) { Emit(new Ev { t = "dry", x = pl.x, y = pl.y }); pl.cd = 0.4; } return; }
-            var w = it.d; var ws = pl.p.WeaponStats(it); Data.items.TryGetValue(it.magId ?? "", out var a); double mul = a?.dmgMul ?? 1, pen = a?.pen ?? 0;
+            var w = it.d; Data.items.TryGetValue(it.magId ?? "", out var a); double mul = a?.dmgMul ?? 1, pen = a?.pen ?? 0;
             it.mag--; pl.cd = 60 / w.rpm; pl.fireT = 0;
-            double move = 1 + pl.speed / WALK * 0.7, spread = (ws.spread * move * (pl.input.aim ? 0.5 : 1) + pl.bloom) * (1 - st.aim);
-            Shoot(pl, w, pl.yaw, spread, ws.dmg * mul, pen); pl.bloom = Math.Min(0.13, pl.bloom + Bloom(w.cls)); Noise(pl.x, pl.y, w.noise, pl);
+            // Отдача: прицел уходит вверх и немного вбок. Присед, прицел и навык её уменьшают
+            double kick = w.recoil * Math.PI / 180 * U.Lerp(1, 0.82, pl.crouch) * U.Lerp(1.1, 0.9, pl.ads) * (1 - st.aim * 0.5) * rng.Range(0.88, 1.12), side = kick * 0.42 * (rng.F() + rng.F() - 1 + Math.Sin(it.mag * 0.7) * 0.45); var eye = pl.Eye;
+            Shoot(pl, w, eye.x, eye.y, eye.z, pl.yaw, pl.pitch, pl.cone, w.dmg * mul, pen, kick, side); pl.bloom = Math.Min(0.035, pl.bloom + Bloom(w.cls)); Noise(pl.x, pl.y, w.noise, pl);
         }
-        public virtual void Shoot(Ent e, ItemDef w, double yaw, double spread, double dmg, double pen)
+        static double fx(Ent e) => Math.Cos(e.yaw); static double fy(Ent e) => Math.Sin(e.yaw);
+        /// <summary>Выстрел из точки в сторону взгляда. Пули расходятся конусом.</summary>
+        public virtual void Shoot(Ent e, ItemDef w, double x, double y, double z, double yaw, double pitch, double spread, double dmg, double pen, double kickP = 0, double kickY = 0)
         {
-            double cx = Math.Cos(yaw), cy = Math.Sin(yaw), m = Math.Min(0.85, Math.Max(0.05, space.Ray(e.x, e.y, cx, cy, 0.85) - 0.05)), x = e.x + cx * m, y = e.y + cy * m;
             for (int i = 0; i < w.pellets; i++)
             {
-                double g = (rng.F() + rng.F() - 1) * spread * (w.pellets > 1 ? 1.25 : 1), a = yaw + g;
-                bullets.Add(new Bullet { id = Id(), x = x, y = y, x0 = x, y0 = y, dx = Math.Cos(a), dy = Math.Sin(a), v = w.speed * rng.Range(0.95, 1.05), max = w.range * 1.5, eff = w.range, dmg = dmg, pen = pen, src = e, tier = w.tier, low = rng.Chance(0.45), cls = w.cls });
+                double a = yaw + (rng.F() + rng.F() - 1) * spread, b = pitch + (rng.F() + rng.F() - 1) * spread, h = Math.Cos(b);
+                bullets.Add(new Bullet { id = Id(), x = x, y = y, z = z, x0 = x, y0 = y, z0 = z, dx = Math.Cos(a) * h, dy = Math.Sin(a) * h, dz = Math.Sin(b), v = w.speed * rng.Range(0.95, 1.05), max = w.range * 2.2, eff = w.range, dmg = dmg, pen = pen, src = e, tier = w.tier, cls = w.cls });
             }
-            Emit(new Ev { t = "shot", who = e.id, x = x, y = y, yaw = yaw, cls = w.cls, silent = w.silent, @base = w.@base, npc = e is Npc });
+            Emit(new Ev { t = "shot", who = e.id, x = x, y = y, z = z, yaw = yaw, pitch = pitch, cls = w.cls, silent = w.silent, @base = w.@base, npc = e is Npc, kickP = kickP, kickY = kickY });
         }
 
+        /// <summary>Расстояние вдоль пули до вертикального цилиндра с высотами lo и hi. Бесконечность, если мимо.</summary>
+        static double Pillar(Bullet b, double cx, double cy, double r, double lo, double hi)
+        {
+            const double INF = double.PositiveInfinity; double ox = b.x - cx, oy = b.y - cy, A = b.dx * b.dx + b.dy * b.dy, q = ox * ox + oy * oy - r * r, t0 = 0, t1 = INF;
+            if (A < 1e-9) { if (q > 0) return INF; } else { double k = ox * b.dx + oy * b.dy, D = k * k - q * A; if (D < 0) return INF; D = Math.Sqrt(D); t1 = (-k + D) / A; if (t1 < 0) return INF; t0 = Math.Max(0, (-k - D) / A); }
+            double a = lo - b.z, c = hi - b.z; if (Math.Abs(b.dz) < 1e-9) return a <= 0 && c >= 0 ? t0 : INF; double u = a / b.dz, v = c / b.dz; if (u > v) (u, v) = (v, u); t0 = Math.Max(t0, u); t1 = Math.Min(t1, v); return t0 <= t1 ? t0 : INF;
+        }
+        /// <summary>Куда попала пуля: голова, корпус или ноги.</summary>
+        static double Target(Bullet b, Ent e, out string zone)
+        {
+            zone = null; double best = double.PositiveInfinity; double far = U.Hypot(e.x - b.x, e.y - b.y); if (far > b.v / 20 + 3) return best; string z = null; double bt = best;
+            void Part(string name, double x, double y, double r, double lo, double hi) { double t = Pillar(b, x, y, r, e.z + lo, e.z + hi); if (t < bt) { bt = t; z = name; } }
+            if (e is Npc n && n.Beast) { double c = Math.Cos(e.yaw), s = Math.Sin(e.yaw); bool dog = n.d.rig == "dog"; double r = dog ? 0.25 : 0.36, h = dog ? 0.78 : 1.12, f = dog ? 0.62 : 0.95; Part("body", e.x + c * f * 0.35, e.y + s * f * 0.35, r, 0.12, h); Part("body", e.x - c * f * 0.45, e.y - s * f * 0.45, r, 0.12, h); Part("head", e.x + c * f, e.y + s * f, dog ? 0.17 : 0.25, h * 0.55, h * 1.12); }
+            else { double T = e.Tall, k = T / 1.8, w = e is Npc q ? q.d.scale : 1, lx = 0, ly = 0; if (e is Player p) { lx = -Math.Sin(p.yaw) * p.lean; ly = Math.Cos(p.yaw) * p.lean; } Part("head", e.x + lx, e.y + ly, 0.17 * w, T - 0.32 * w, T + 0.02); Part("body", e.x + lx * 0.5, e.y + ly * 0.5, 0.29 * w, 0.86 * k, T - 0.3 * w); Part("legs", e.x, e.y, 0.23 * w, 0, 0.88 * k); }
+            zone = z; return bt;
+        }
+        /// <summary>Что лежит на линии взгляда: расстояние и тот, в кого она упирается. Нужно лучу ЛЦУ и подсказкам, правила этим не пользуются.</summary>
+        public double Trace(Ent src, double x, double y, double z, double dx, double dy, double dz, double max, out Ent hit)
+        {
+            hit = null; double best = space.Cast(x, y, z, dx, dy, dz, max); var b = new Bullet { x = x, y = y, z = z, dx = dx, dy = dy, dz = dz, v = max * 20 };
+            foreach (var n in npcs) if (n != src && !n.dead) { double h = Target(b, n, out _); if (h < best) { best = h; hit = n; } } foreach (var p in players.Values) if (p != src && !p.dead) { double h = Target(b, p, out _); if (h < best) { best = h; hit = p; } } return best;
+        }
         void StepBullets(double dt)
         {
             for (int q = 0, cnt = bullets.Count; q < cnt; q++)
             {
-                var b = bullets[q]; double len = b.v * dt, minH = b.low && b.d > 2.5 ? 0.8 : 1.2, best = space.Ray(b.x, b.y, b.dx, b.dy, len, minH); Ent hit = null; bool wall = best < len - 1e-6;
-                void Test(Ent e, double r)
-                {
-                    if (e == b.src || e.dead || e.faction == b.src.faction) return;
-                    double ox = e.x - b.x, oy = e.y - b.y, tt = ox * b.dx + oy * b.dy; if (tt < -r || tt > best + r) return;
-                    double c = Math.Abs(ox * b.dy - oy * b.dx); if (c < r) { double h = Math.Max(0, tt - Math.Sqrt(r * r - c * c)); if (h < best) { best = h; hit = e; } }
-                }
-                foreach (var n in npcs) Test(n, n.r + 0.06); foreach (var p in players.Values) Test(p, PLAYER_R);
-                b.x += b.dx * best; b.y += b.dy * best; b.d += best;
+                var b = bullets[q]; double len = Math.Min(b.v * dt, b.max - b.d + 0.01), best = space.Cast(b.x, b.y, b.z, b.dx, b.dy, b.dz, len); Ent hit = null; string zone = null; bool wall = best < len - 1e-6; var col = space.hitCol; double nx = space.hitX, ny = space.hitY, nz = space.hitZ;
+                void Test(Ent e) { if (e == b.src || e.dead || e.faction == b.src.faction) return; double h = Target(b, e, out string z); if (h < best) { best = h; hit = e; zone = z; } }
+                foreach (var n in npcs) Test(n); foreach (var p in players.Values) Test(p);
+                b.x += b.dx * best; b.y += b.dy * best; b.z += b.dz * best; b.d += best;
                 if (hit != null)
                 {
-                    double fall = b.d > b.eff ? Math.Max(0.35, 1 - (b.d - b.eff) / b.eff) : 1;
-                    Damage(hit, b.dmg * fall * (b.src is Npc ? (hit is Npc ? 0.4 : 0.6) : 1), new Hurt { kind = "bullet", src = b.src, pen = b.pen, at = true, x = b.x, y = b.y, dx = b.dx, dy = b.dy }); b.dead = true;
+                    double fall = b.d > b.eff ? Math.Max(0.35, 1 - (b.d - b.eff) / b.eff) : 1, part = zone == "head" ? (b.src is Npc ? 1.5 : 2.2) : zone == "legs" ? 0.7 : 1;
+                    Damage(hit, b.dmg * fall * part * (b.src is Npc ? (hit is Npc ? 0.4 : 0.6) : 1), new Hurt { kind = "bullet", zone = zone, src = b.src, pen = b.pen, at = true, x = b.x, y = b.y, z = b.z, dx = b.dx, dy = b.dy }); b.dead = true;
                 }
-                else if (wall) { Emit(new Ev { t = "impact", x = b.x, y = b.y, dx = b.dx, dy = b.dy }); b.dead = true; }
+                else if (wall) { Emit(new Ev { t = "impact", x = b.x, y = b.y, z = b.z, dx = b.dx, dy = b.dy, dz = b.dz, nx = nx, ny = ny, nz = nz, kind = col == null ? "ground" : col.tag, who = b.src.id }); b.dead = true; }
                 else if (b.d >= b.max) b.dead = true;
             }
             bullets.RemoveAll(b => b.dead);
         }
 
-        /// <summary>Весь урон проходит здесь. kind: bullet, melee, burn, anom, infect.</summary>
+        /// <summary>Весь урон проходит здесь. kind: bullet, melee, burn, anom, infect, fall.</summary>
         public void Damage(Ent e, double amount, Hurt o)
         {
             if (e.dead || kind == "bar") return;
             var pl = e as Player; bool direct = o.kind == "bullet" || o.kind == "melee";
-            if (pl != null && pl.roll != null && pl.roll.t < ROLL_T * 0.7 && direct) return;
+            if (pl != null && pl.roll != null && o.kind == "melee") return; // рывком уходят от удара, но не от пули
             double prot = direct ? e.Prot * (1 - o.pen) : o.kind == "anom" && pl != null ? pl.p.Derive(pl.buffs).anom : 0, dmg = amount * (1 - prot);
             e.hp -= dmg; if (o.kind != "burn" && o.kind != "infect") e.hurtT = 0;
             if (direct)
             {
-                Emit(new Ev { t = "hit", who = e.id, player = pl != null, x = o.at ? o.x : e.x, y = o.at ? o.y : e.y, dx = o.dx, dy = o.dy, dmg = dmg, byPlayer = o.src is Player, hasFrom = o.src != null, fx = o.src?.x ?? 0, fy = o.src?.y ?? 0, blood = (e as Npc)?.d.outfit != "welder" });
+                Emit(new Ev { t = "hit", who = e.id, player = pl != null, x = o.at ? o.x : e.x, y = o.at ? o.y : e.y, z = o.at ? o.z : e.Chest, zone = o.zone, dx = o.dx, dy = o.dy, dmg = dmg, byPlayer = o.src is Player, hasFrom = o.src != null, fx = o.src?.x ?? 0, fy = o.src?.y ?? 0, blood = (e as Npc)?.d.outfit != "welder" });
                 if (o.src is Player s) s.run.dealt += dmg;
             }
             if (e is Npc n) OnNpcHurt(n, o);
@@ -233,15 +337,17 @@ namespace S20.Sim
         public Cont DropNear(Player pl, Item it)
         {
             Cont c = null; foreach (var k in conts) if (k.type == "ground" && U.Dist(k, pl) < 1.6 && k.grid.HasSpot(it)) { c = k; break; }
-            if (c == null) { c = new Cont { id = Id(), type = "ground", name = "Вещи на земле", x = pl.x + Math.Cos(pl.face) * 0.7, y = pl.y + Math.Sin(pl.face) * 0.7, rot = pl.face, grid = new Grid(8, 8) }; space.Resolve(c, 0.3); conts.Add(c); }
+            if (c == null) { c = new Cont { id = Id(), type = "ground", name = "Вещи на земле", x = pl.x + Math.Cos(pl.yaw) * 0.8, y = pl.y + Math.Sin(pl.yaw) * 0.8, rot = pl.yaw, grid = new Grid(8, 8) }; space.Slide(c, 0.3, pl.z, pl.z + 1, STEP); Rest(c, pl); conts.Add(c); }
             c.grid.Add(it); c.stamp++; Emit(new Ev { t = "drop", x = c.x, y = c.y }); return c;
         }
+        /// <summary>Вещь, брошенная с кузова или ящика, остаётся на нём.</summary>
+        void Rest(Cont c, Player pl) { double z = space.Support(c.x, c.y, 0.15, pl.z, STEP); if (z > Ground(c.x, c.y) + 0.12) c.z = z; }
         /// <summary>Рюкзак сбрасывается вместе с содержимым.</summary>
         public bool DropPack(Player pl)
         {
             var pk = pl.p.equip["pack"]; if (pk == null) return false; var d = pk.d; var g = new Grid(Math.Max(d.gw, d.w), d.gh + d.h);
             foreach (var o in pk.grid.items) g.Place(o, o.x, o.y, o.r); g.Place(new Item(pk.id), 0, d.gh, 0); pl.p.equip["pack"] = null;
-            conts.Add(new Cont { id = Id(), type = "packdrop", tier = d.tier, name = d.name + " на земле", x = pl.x, y = pl.y, rot = pl.face, grid = g, searched = true }); Emit(new Ev { t = "drop", x = pl.x, y = pl.y }); return true;
+            var k = new Cont { id = Id(), type = "packdrop", tier = d.tier, name = d.name + " на земле", x = pl.x + Math.Cos(pl.yaw) * 0.5, y = pl.y + Math.Sin(pl.yaw) * 0.5, rot = pl.yaw, grid = g, searched = true }; space.Slide(k, 0.25, pl.z, pl.z + 1, STEP); Rest(k, pl); conts.Add(k); Emit(new Ev { t = "drop", x = pl.x, y = pl.y }); return true;
         }
     }
 }

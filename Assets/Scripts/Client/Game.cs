@@ -16,18 +16,23 @@ namespace S20.Client
     {
         public const string ME = "p1";
         public GameServer server; public IStore store; public Session ses; public View view; public Hud hud; public Screens screens; public Sfx sfx; public Settings set; public Bot bot; public UIDocument doc;
-        public double yaw; public bool inMenu, busy; Lib lib; double acc; bool tap; string stamp = "", warned; int tick; float finishT; Summary finish; float settle; VisualElement load; Label tip; PanelSettings panel;
+        public double yaw, pitch; public bool inMenu, busy; Lib lib; double acc; bool tap, hop, aimOn, duckOn, runOn; int leanOn;
+        /// <summary>Отдача: сколько ещё осталось дать прицелу, на сколько он уже ушёл и должен вернуться, сколько прошло с выстрела. sway: дрожание рук в прицеле.</summary>
+        double kickP, kickY, climbP, climbY, calmT; Vector2 sway; float swayT; public const float MOUSE = .0125f;
+        string stamp = "", warned; int tick; float finishT; Summary finish; float settle; VisualElement load; Label tip; PanelSettings panel;
         public Room Room => ses.room; public RaidRoom Raid => ses.room as RaidRoom; public bool InBar => ses.room.kind == "bar"; public Player Me => ses.me; bool Auto => bot != null && !bot.human; bool Focus => Application.isFocused || bot != null;
-        public static string SaveDir => Path.Combine(Application.persistentDataPath, "save");
+        /// <summary>Папка сохранений. Ключ запуска -save задаёт другую: так проверочный запуск не трогает игру пользователя.</summary>
+        public static string SaveDir => Other ?? Path.Combine(Application.persistentDataPath, "save");
+        static string Other { get { var a = Environment.GetCommandLineArgs(); int i = Array.IndexOf(a, "-save"); return i >= 0 && i + 1 < a.Length ? a[i + 1] : null; } }
         /// <summary>Есть ли начатая игра.</summary>
         public bool HasSave => store is FileStore f && f.Has(ME);
 
         void Start()
         {
             var sw = System.Diagnostics.Stopwatch.StartNew(); bot = Bot.FromArgs(this);
-            Data.Load(Resources.Load<TextAsset>("data").text); In.set = set = new Settings(bot != null ? "test." : ""); lib = new Lib();
+            Data.Load(Resources.Load<TextAsset>("data").text); In.set = set = new Settings(bot != null || Other != null ? "test." : ""); lib = new Lib();
             store = bot != null ? bot.Store() : new FileStore(SaveDir); server = new GameServer(store); ses = server.Join(ME);
-            sfx = new Sfx(transform) { set = set }; view = new View(lib, transform); MakeUi(); Apply();
+            sfx = new Sfx(transform) { set = set }; view = new View(lib, transform) { set = set }; sfx.Indoors = () => view.world?.at != null; MakeUi(); Apply();
             if (bot == null || bot.wantsMenu) ToMenu(); else { if (!bot.wantsBar) server.Command(ME, new Cmd { t = "raid", seed = bot.seed }); Enter(); }
             Debug.Log($"S20: запуск за {sw.ElapsedMilliseconds} мс");
         }
@@ -36,7 +41,7 @@ namespace S20.Client
             Ui.Fonts(); doc = gameObject.AddComponent<UIDocument>(); doc.panelSettings = panel = Instantiate(Resources.Load<PanelSettings>("UI/Panel"));
             var r = doc.rootVisualElement; r.styleSheets.Add(Resources.Load<StyleSheet>("UI/Game")); r.pickingMode = PickingMode.Ignore;
             r.style.position = Position.Absolute; r.style.left = r.style.right = r.style.top = r.style.bottom = 0; if (Ui.body) r.style.unityFontDefinition = new StyleFontDefinition(Ui.body);
-            hud = new Hud(r) { set = set }; screens = new Screens(this, r); tip = Ui.T("", "tip"); load = Ui.Div("load", Ui.Plate("Собираем город по памяти"), tip); load.Show(false); r.Add(load); r.Q(className: "toasts").BringToFront();
+            hud = new Hud(r, set); screens = new Screens(this, r); tip = Ui.T("", "tip"); load = Ui.Div("load", Ui.Plate("Собираем город по памяти"), tip); load.Show(false); r.Add(load); r.Q(className: "toasts").BringToFront();
         }
         /// <summary>Применяет и сохраняет настройки.</summary>
         (int w, int h, bool win) fit;
@@ -67,7 +72,7 @@ namespace S20.Client
         void Enter()
         {
             inMenu = false; if (bot?.weather != null && Raid != null) Room.map.weather = bot.weather;
-            view.Load(Room); hud.Load(Room); sfx.Ambient(Room.map.weather); hud.root.Show(true); yaw = Me.yaw; acc = 0; finish = null; tap = false;
+            view.Load(Room); hud.Load(Room); sfx.Ambient(Room.map.weather); hud.root.Show(true); yaw = Me.yaw; pitch = U.Clamp(Me.pitch, -1.48, 1.48); acc = 0; finish = null; tap = hop = aimOn = duckOn = runOn = false; leanOn = 0; kickP = kickY = climbP = climbY = 0; sway = default;
         }
         IEnumerator Go(string title, Func<Res> fn, Action after = null)
         {
@@ -84,7 +89,7 @@ namespace S20.Client
         void Hello()
         {
             var m = Room.map; if (Raid.marks.Count > 0) hud.Say("quest", "Место наряда отмечено на карте.", 10); hud.Say("window", "Окна без рюкзака и без брони открыты сразу. Остальные откроются через пять минут.", 10);
-            if (m.infected != null) hud.Say("bio", $"Заражена область: {Data.areas[m.infected].name}.", 10); string w = m.weather; hud.Say("window", "Вы в Периметре. " + (w == "fog" ? "Туман, дальше двадцати метров не видно." : w == "rain" ? "Дождь, шаги слышно хуже." : w == "sunset" ? "Закат." : w == "night" ? "Ночь, фонарь включён." : "Пасмурно."), 10);
+            if (m.infected != null) hud.Say("bio", $"Заражена область: {Data.areas[m.infected].name}.", 10); string w = m.weather; hud.Say("window", "Вы в Периметре. " + (w == "fog" ? "Туман, дальше полусотни метров не видно." : w == "rain" ? "Дождь, шаги слышно хуже." : w == "sunset" ? "Закат." : w == "night" ? $"Ночь, фонарь включён. Выключить: {In.Name(Bind.Torch)}." : "Пасмурно."), 10);
         }
 
         /* ---------- Команды ---------- */
@@ -115,10 +120,10 @@ namespace S20.Client
             if (busy) { hud.Toasts(dt); In.EndFrame(); return; }
             var me = Me; if (inMenu) { view.Title(dt); sfx.Update(dt, me, yaw, view.Shown, true); hud.Toasts(dt); In.EndFrame(); return; }
             var i = me.input; bool ui = screens.IsOpen, still = screens.name == "pause" || screens.name == "settings";
-            if (!Auto) Read(i, ui); i.yaw = yaw; if (!still) Step(dt, me, i, ui); if (Me != me) { In.EndFrame(); return; }
+            if (!Auto) Read(i, ui, dt); Recoil(still ? 0 : dt, me); i.yaw = yaw + sway.x; i.pitch = U.Clamp(pitch + sway.y, -1.5, 1.5); if (!still) Step(dt, me, i, ui); if (Me != me) { In.EndFrame(); return; }
             if (finish != null && screens.name != "summary" && (finishT -= dt) <= 0) screens.Open("summary", finish);
             // После возврата в рейд правила стоят на паузе, но камера, крыши и показания успевают занять свои места
-            bool calm = still && settle <= 0; settle -= dt; view.Render(calm ? .0001f : dt, me, yaw, still ? 1 : acc / GameServer.TICK); sfx.Update(dt, me, yaw, Room, still);
+            bool calm = still && settle <= 0; settle -= dt; view.Render(calm ? .0001f : dt, me, i.yaw, i.pitch, still ? 1 : acc / GameServer.TICK); sfx.Update(dt, me, yaw, Room, still, view.playerStep >= 0);
             hud.Frame(me, yaw, view, calm ? 0 : dt); hud.Toasts(dt); screens.MapTick();
             // Окна следят за тем, что меняется без участия игрока
             if (++tick % 12 == 0) { Warn(); var s = screens.name == "inv" ? $"{me.open?.id}|{me.open?.stamp}|{me.use?.id}|{Math.Round((me.st?.weight ?? 0) * 10)}|{string.Join(",", me.p.equip.Values.Select(q => q?.uid))}" : screens.name == "craft" ? "e" + Math.Floor(me.p.EnergyNow(U.Now())) : ""; if (s != stamp) { stamp = s; if (s != "") screens.Draw(); } }
@@ -133,21 +138,34 @@ namespace S20.Client
         void Step(float dt, Player me, PlayerInput i, bool ui)
         {
             if (bot != null && bot.freeze) return; acc += dt; int n = 0;
-            while (acc >= GameServer.TICK && n++ < 6) { server.Tick(GameServer.TICK); acc -= GameServer.TICK; tap = false; if (!Auto) i.fire = !ui && In.Get(Bind.Fire); }
+            while (acc >= GameServer.TICK && n++ < 6) { server.Tick(GameServer.TICK); acc -= GameServer.TICK; tap = hop = false; if (!Auto) { i.fire = !ui && In.Get(Bind.Fire); i.jump = !ui && In.Get(Bind.Jump); } }
             if (n >= 6) acc = 0;
             foreach (var e in Room.events.ToArray())
             {
-                view.Event(e, me); sfx.Event(e, me); hud.Event(e, me); if (e.t == "reveal" || e.t == "note") screens.Draw();
+                if (e.t == "shot" && e.who == me.id) { kickP += e.kickP; kickY += e.kickY; calmT = 0; } view.Event(e, me); sfx.Event(e, me); hud.Event(e, me); if (e.t == "reveal" || e.t == "note") screens.Draw();
                 if (e.t == "finish" && e.who == me.id) { finish = e.summary; finishT = finish.result == "out" ? .5f : 1.7f; screens.Close(); }
             }
             Room.events.Clear();
         }
-        void Read(PlayerInput i, bool ui)
+        /// <summary>Клавиши движения и мышь. В прицеле мышь замедляется вместе с углом обзора.</summary>
+        void Read(PlayerInput i, bool ui, float dt)
         {
-            if (ui) { i.mx = i.my = 0; i.sprint = i.fire = i.aim = false; tap = false; return; }
-            int A(Bind a, Bind b) => (In.Get(a) ? 1 : 0) - (In.Get(b) ? 1 : 0);
-            yaw = U.AngDiff(0, yaw + In.Turn * .052 * set.sens); i.mx = A(Bind.Right, Bind.Left); i.my = A(Bind.Forward, Bind.Back);
-            i.sprint = In.Get(Bind.Sprint); tap |= In.Down(Bind.Fire); i.fire = In.Get(Bind.Fire) || tap; i.aim = In.Get(Bind.Aim);
+            if (ui) { i.mx = i.my = i.lean = 0; i.sprint = i.fire = i.aim = i.jump = false; tap = hop = aimOn = runOn = false; leanOn = 0; i.crouch = set.togCrouch ? duckOn : In.Get(Bind.Crouch) && Me.crouch > .5; return; }
+            int A(Bind a, Bind b) => (In.Get(a) ? 1 : 0) - (In.Get(b) ? 1 : 0); bool Hold(Bind b, bool toggle, ref bool on) { if (!toggle) return on = In.Get(b); if (In.Down(b)) on = !on; return on; }
+            float m = MOUSE * set.sens * (view.zoom > 1.01f ? Mathf.Tan(view.fov * Mathf.Deg2Rad / 2) / Mathf.Tan(View.Vertical(set.fov) * Mathf.Deg2Rad / 2) * set.sensAds : 1); double dx = In.Turn * m, dy = In.Look * m * set.sensY * (set.invY ? -1 : 1);
+            // Если игрок сам тянет ствол вниз, возвращать его обратно уже не нужно
+            if (dy < 0) climbP = Math.Max(0, climbP + dy); if (climbY * dx < 0) climbY = Math.Abs(dx) > Math.Abs(climbY) ? 0 : climbY + dx; yaw = U.AngDiff(0, yaw + dx); pitch = U.Clamp(pitch + dy, -1.48, 1.48);
+            i.mx = A(Bind.Right, Bind.Left); i.my = A(Bind.Forward, Bind.Back); if (set.togSprint && i.my <= 0) runOn = false; i.sprint = Hold(Bind.Sprint, set.togSprint, ref runOn); tap |= In.Down(Bind.Fire); i.fire = In.Get(Bind.Fire) || tap; hop |= In.Down(Bind.Jump); i.jump = In.Get(Bind.Jump) || hop;
+            i.aim = Hold(Bind.Aim, set.togAim, ref aimOn); if (set.togAim && (In.Down(Bind.Sprint) || Me.reload != null)) i.aim = aimOn = false; if (In.Down(Bind.Jump) && set.togCrouch && duckOn) { duckOn = false; hop = false; i.jump = false; } i.crouch = Hold(Bind.Crouch, set.togCrouch, ref duckOn);
+            if (set.togLean) { if (In.Down(Bind.LeanL)) leanOn = leanOn == -1 ? 0 : -1; if (In.Down(Bind.LeanR)) leanOn = leanOn == 1 ? 0 : 1; if (i.sprint) leanOn = 0; i.lean = leanOn; } else i.lean = A(Bind.LeanR, Bind.LeanL);
+        }
+        /// <summary>Отдача уводит прицел за несколько сотых секунды. После очереди он возвращается примерно на две трети. В прицеле руки слегка гуляют, сильнее без сил.</summary>
+        void Recoil(float dt, Player me)
+        {
+            if (dt <= 0) return; double k = 1 - Math.Exp(-dt * 30), p = kickP * k, y = kickY * k; kickP -= p; kickY -= y; double was = pitch; pitch = U.Clamp(pitch + p, -1.48, 1.48); yaw = U.AngDiff(0, yaw + y); climbP += (pitch - was) * .66; climbY += y * .66; calmT += dt;
+            if (calmT > .11) { double b = 1 - Math.Exp(-dt * 7.5), q = climbP * b, w = climbY * b; climbP -= q; climbY -= w; pitch -= q; yaw = U.AngDiff(0, yaw - w); }
+            var g = me.p.equip[me.active]?.d; swayT += dt * (me.stam < 25 ? 1.7f : 1); float a = me.ads < .3 || g == null ? 0 : (g.cls == "sniper" ? .0021f : g.cat == "optic" ? .0016f : g.cls == "pistol" ? .0021f : .0014f) * Mathf.Lerp(1, .55f, (float)me.crouch) * (me.stam < 25 ? 2.2f : 1) * (1 + Mathf.Min(1, (float)me.speed / 3)) * (float)me.ads;
+            var to = new Vector2(Mathf.Sin(swayT * .83f) + .45f * Mathf.Sin(swayT * 2.1f + 1), Mathf.Sin(swayT * 1.31f + 2) * .8f + .4f * Mathf.Sin(swayT * 2.7f)) * a; sway = Vector2.Lerp(sway, to, 1 - Mathf.Exp(-dt * 8));
         }
         void Keys()
         {
@@ -157,8 +175,8 @@ namespace S20.Client
             if (esc) { if (n != null) CloseUi(); else screens.Open("pause"); return; }
             if (n == "pause" || n == "settings") return; if (n == null && !Focus && !Me.dead) { screens.Open("pause"); return; }
             foreach (var (k, p) in new[] { (Bind.Inv, "inv"), (Bind.Map, "map"), (Bind.Skills, "skills"), (Bind.Journal, "journal") }) if (K(k) && (p != "map" || Raid != null)) { if (n == p) CloseUi(); else if (!Me.dead) OpenUi(p); return; }
-            if (n != null) { if (K(Bind.Rotate) && screens.grids.Dragging) screens.grids.Rotate(); else if (K(Bind.TakeAll) && n == "inv" && Me.open != null) screens.TakeAll(); else if (K(Bind.Use)) CloseUi(); return; }
-            if (K(Bind.Roll)) { Read(Me.input, false); Me.input.yaw = yaw; Act("roll"); }
+            if (n != null) { if (K(Bind.Rotate) && screens.grids.Dragging) screens.grids.Rotate(); else if (K(Bind.TakeAll) && n == "inv" && Me.open != null && Me.open.grid.items.Count > 0) screens.TakeAll(); else if (K(Bind.Use)) CloseUi(); return; }
+            if (K(Bind.Roll)) { Me.input.mx = (In.Get(Bind.Right) ? 1 : 0) - (In.Get(Bind.Left) ? 1 : 0); Me.input.my = (In.Get(Bind.Forward) ? 1 : 0) - (In.Get(Bind.Back) ? 1 : 0); Act("roll"); } if (K(Bind.Torch) && Raid != null && !Me.dead) { view.torchWant = !view.TorchOn; sfx.Ui("tap"); }
             if (K(Bind.Reload)) Act("reload"); if (K(Bind.Use)) { Interact(); return; }
             if (K(Bind.Gun1)) Act("slot", "w1"); if (K(Bind.Gun2)) Act("slot", "w2"); if (K(Bind.Knife)) Act("slot", "knife");
             for (int q = 0; q < Profile.QUICK_MAX; q++) if (K(Bind.Quick1 + q)) Act("quick", null, q);

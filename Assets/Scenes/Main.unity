@@ -119,7 +119,7 @@ NavMeshSettings:
     debug:
       m_Flags: 0
   m_NavMeshData: {fileID: 0}
---- !u!1 &345179346
+--- !u!1 &1060770319
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -127,8 +127,8 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 345179348}
-  - component: {fileID: 345179347}
+  - component: {fileID: 1060770321}
+  - component: {fileID: 1060770320}
   m_Layer: 0
   m_Name: "\u0418\u0433\u0440\u0430"
   m_TagString: Untagged
@@ -136,13 +136,13 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &345179347
+--- !u!114 &1060770320
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 345179346}
+  m_GameObject: {fileID: 1060770319}
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 716fe239ae7ce014eb4b5aac250377e5, type: 3}
@@ -150,15 +150,16 @@ MonoBehaviour:
   m_EditorClassIdentifier: S20.Client::S20.Client.Game
   doc: {fileID: 0}
   yaw: 0
+  pitch: 0
   inMenu: 0
   busy: 0
---- !u!4 &345179348
+--- !u!4 &1060770321
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 345179346}
+  m_GameObject: {fileID: 1060770319}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
@@ -171,4 +172,4 @@ Transform:
 SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
-  - {fileID: 345179348}
+  - {fileID: 1060770321}

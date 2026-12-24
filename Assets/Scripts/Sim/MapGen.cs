@@ -25,17 +25,21 @@ namespace S20.Sim
     }
     public sealed class Road { public List<Pt> pts; public double w; public string mat; }
     public sealed class Exit : Pt { public string area, name, rule; public double r = 2.6; public bool infected; public int id; }
-    public sealed class Site { public string kind, name; public double x, y; public bool small; }
+    public sealed class Site { public string kind, name; public double x, y, r = 10; public bool small; }
     /// <summary>Человек, который стоит или сидит на месте.</summary>
     public sealed class Folk : Pt { public string outfit, gun; public double face; public bool sit; public int tier, pack, gunTier; }
     /// <summary>Место в баре, с которым взаимодействуют: trader, bench, stash, radio, exit, patron.</summary>
-    public sealed class Act : Pt { public string kind, id, label; public int i; public Folk npc; }
+    public sealed class Act : Pt { public string kind, id, label; public int i; public Folk npc; /// <summary>Предмет, на который смотрит игрок, когда пользуется местом.</summary>
+        public Pt look; public Pt At => npc != null ? npc : look ?? this; }
 
     public sealed class MapData
     {
         public string kind = "raid", weather, infected, only; public int seed; public double size; public Pt start, hub; public double? startYaw;
         public List<Area> areas; public List<Prop> props; public List<WallSeg> walls; public List<Building> buildings; public List<Paint> paint; public List<Road> roads;
         public List<ContSpec> conts; public List<Spawn> spawns; public List<LightSpec> lights; public List<Anom> anoms; public List<ArtSpec> arts; public List<Exit> exits; public List<Site> sites; public List<Act> act; public Space space;
+        public Land land => space != null ? space.land : Land.Flat;
+        /// <summary>Поднимает готовую карту на рельеф. Вызывается последним: генератор о высотах не знает.</summary>
+        public MapData Raise() { space.Settle(Land.Build(this)); return this; }
     }
 
     /// <summary>Локальная система координат: точка и поворот.</summary>
@@ -81,8 +85,8 @@ namespace S20.Sim
             if (!Data.props.TryGetValue(t, out var spec)) throw new Exception("Нет описания объекта " + t);
             if (spec != null && !o.ghost)
             {
-                if (spec.round) space.Add(Col.Circle(p.x, p.y, spec.r * s, spec.h * s));
-                else { var q = new Frame(p.x, p.y, o.rot).At(spec.ox, spec.oy); space.Add(Col.Box(q.x, q.y, spec.hx * s, spec.hy * s, o.rot, spec.h * s)); }
+                if (spec.round) { var k = Col.Circle(p.x, p.y, spec.r * s, spec.h * s); k.thin = spec.r <= 0.36 && spec.h > 1.2; k.tag = t; space.Add(k); }
+                else { var q = new Frame(p.x, p.y, o.rot).At(spec.ox, spec.oy); var k = Col.Box(q.x, q.y, spec.hx * s, spec.hy * s, o.rot, spec.h * s); k.tag = t; space.Add(k); }
                 if (bIndex < 0) Mark(p.x, p.y, spec.round ? spec.r * s : Math.Max(spec.hx, spec.hy) * s);
             }
             return o;
@@ -90,7 +94,7 @@ namespace S20.Sim
         public void Cont(Frame F, string type, double lx, double ly, double lrot = 0, double tier = -1)
         {
             var p = F.At(lx, ly); double rot = F.rot + lrot; var z = Data.contSize[type];
-            space.Add(Col.Box(p.x, p.y, z[0], z[1], rot, z[2])); if (bIndex < 0) Mark(p.x, p.y, 1);
+            var k = Col.Box(p.x, p.y, z[0], z[1], rot, z[2]); k.tag = type; space.Add(k); if (bIndex < 0) Mark(p.x, p.y, 1);
             conts.Add(new ContSpec { type = type, x = p.x, y = p.y, rot = rot, tier = tier < 0 ? lootTier : tier, area = area });
         }
         public void Light(Frame F, double lx, double ly, int color, double h = 2.5, double i = 1, double r = 11, double flick = 0) { var p = F.At(lx, ly); lights.Add(new LightSpec { x = p.x, y = p.y, h = h, color = color, i = i, r = r, flick = flick }); }
@@ -107,7 +111,7 @@ namespace S20.Sim
             {
                 if (b - a < 0.02) return;
                 var p = W.At((a + b) / 2, 0); walls.Add(new WallSeg { x = p.x, y = p.y, len = b - a, rot = W.rot, y0 = y0, h = h1, th = th, mat = mat, part = part, b = bIndex });
-                if (solid) space.Add(Col.Box(p.x, p.y, (b - a) / 2, th / 2, W.rot, y0 + h1));
+                var k = Col.Box(p.x, p.y, (b - a) / 2, th / 2, W.rot, y0 + h1); k.tag = mat; if (solid) space.Add(k); else space.AddAir(k, y0);
             }
             double cur = -L / 2;
             foreach (var g in (gaps ?? new Gap[0]).OrderBy(q => q.pos))
@@ -126,6 +130,8 @@ namespace S20.Sim
             bIndex = buildings.Count; Gap[] Flip(Gap[] g) => g?.Select(p => new Gap(-p.pos, p.w, p.kind)).ToArray();
             buildings.Add(new Building { x = F.x, y = F.y, rot = F.rot, w = w, d = d, h = o.h, roof = o.roof, roofMat = o.roofMat, dark = o.dark, kind = o.kind, floor = o.floor, area = area });
             MarkRect(F, w, d, o.pad); Floor(F, w, d, o.floor); double a = w / 2, b = d / 2;
+            // Крыша держит пули. Под сводом ангара, цеха и склада пусто, поэтому там она выше стен
+            double rise = o.roof == "arch" ? d * 0.23 : o.roof == "saw" ? 1.4 : o.kind == "warehouse" ? d * 0.15 : 0; if (o.roof != "none") space.AddAir(Col.Box(F.x, F.y, a + 0.2, b + 0.2, F.rot, o.h + rise + 0.3), o.h + rise);
             Wall(F, -a, -b, a, -b, mat, q.n, o.h, o.th); Wall(F, a, b, -a, b, mat, Flip(q.s), o.h, o.th); Wall(F, -a, b, -a, -b, mat, Flip(q.w), o.h, o.th); Wall(F, a, -b, a, b, mat, q.e, o.h, o.th);
             return bIndex;
         }
@@ -450,9 +456,9 @@ namespace S20.Sim
 
             // События и случайные места
             B.lootTier = 1.7;
-            foreach (var e in r.Shuffle(EVENTS).Take(4)) { var p = FindOpen(B, e.r); if (p == null) continue; e.f(B, new Frame(p.x, p.y, r.F() * U.TAU)); B.Mark(p.x, p.y, e.r * 0.6); B.sites.Add(new Site { kind = e.k, name = e.name, x = p.x, y = p.y }); }
+            foreach (var e in r.Shuffle(EVENTS).Take(4)) { var p = FindOpen(B, e.r); if (p == null) continue; e.f(B, new Frame(p.x, p.y, r.F() * U.TAU)); B.Mark(p.x, p.y, e.r * 0.6); B.sites.Add(new Site { kind = e.k, name = e.name, x = p.x, y = p.y, r = e.r }); }
             var wild = r.Shuffle(WILD.Select(w => w.k).Concat(new[] { "hut", "busstop" }));
-            foreach (var k in wild) { var w = WILD.First(q => q.k == k); var p = FindOpen(B, w.r); if (p == null) continue; w.f(B, new Frame(p.x, p.y, r.F() * U.TAU)); B.End(); B.Mark(p.x, p.y, w.r * 0.55); B.sites.Add(new Site { kind = k, x = p.x, y = p.y, small = true }); }
+            foreach (var k in wild) { var w = WILD.First(q => q.k == k); var p = FindOpen(B, w.r); if (p == null) continue; w.f(B, new Frame(p.x, p.y, r.F() * U.TAU)); B.End(); B.Mark(p.x, p.y, w.r * 0.55); B.sites.Add(new Site { kind = k, x = p.x, y = p.y, small = true, r = w.r }); }
             for (int i = 0, n = r.Int(5, 7); i < n; i++) { var p = FindOpen(B, 8); if (p != null) { int c = r.Int(3, 6); AnomalyField(B, p.x, p.y, c, r.Range(1.4, 3.6)); } }
             for (int i = 0; i < 3; i++) { var p = FindOpen(B, 9); if (p != null) Pond(B, p, r.Range(3.5, 6.5)); }
             foreach (var f in new[] { 0.18, 0.5, 0.82 }) { double y = S * f + r.Range(-10, 10); for (int i = 0; i < 6; i++) { double x = 40 + i * 80 + r.Range(-6, 6); if (f == 0.5 && B.Open(x, y, 3)) B.Put(new Frame(x, y), "pylon"); } }
@@ -470,7 +476,7 @@ namespace S20.Sim
             Pt start = FindStart(B, 70, 30, 16);
             foreach (var s in B.spawns) { var p = Snap(B.space, s); s.x = p.x; s.y = p.y; }
             foreach (var A in B.areas) A.marks = A.marks.Select(p => Snap(B.space, p)).ToList();
-            var map = Pack(B, seed); map.weather = r.Weighted(WEATHER); map.start = start; map.hub = hub; map.infected = infected; return map;
+            var map = Pack(B, seed); map.weather = r.Weighted(WEATHER); map.start = start; map.hub = hub; map.infected = infected; return map.Raise();
         }
         static string ExitName(string key) => key == "village" ? "Окно у околицы" : key == "industrial" ? "Окно за цехом" : key == "military" ? "Окно у ограждения" : "Окно вентиляции";
         static void Pond(Builder B, Pt p, double R) { B.props.Add(new Prop { t = "pond", x = p.x, y = p.y, s = R }); B.space.Add(Col.Circle(p.x, p.y, R * 0.86, 0.1)); B.Blob(p.x, p.y, R + 2, "mud"); B.Mark(p.x, p.y, R + 1); }
@@ -507,13 +513,13 @@ namespace S20.Sim
             B.Put(F, "garland", -3, -2.4, 0); foreach (var (x, y, a, v) in new[] { (-10.5, -9.78, 0.0, 0), (4, -9.78, 0, 1), (-14.78, 6.8, -Q, 2), (14.78, -3, Q, 3), (-6, 9.78, Math.PI, 1) }) B.Put(F, "poster", x, y, a, V(v));
             foreach (var (x, y, c, i) in new[] { (-4.0, -6.6, 0xffb060, 1.3), (7.6, -7.2, 0xffe2b0, 1.3), (12.6, 5, 0xffe2b0, 1.2), (-12, 7.8, 0xfff0d0, 1.3), (-1, 1.4, 0xffa050, 1.4), (2.2, 8, 0xff5030, 0.9), (-12.6, -7, 0xffb878, 0.8) }) B.Light(F, x, y, c, 2.7, i, 12);
             B.End(); B.space.BuildNav();
-            Act A(string kind, double x, double y, string label, string id = null, int i = 0, Folk npc = null) { var p = F.At(x, y); return new Act { kind = kind, x = p.x, y = p.y, label = label, id = id, i = i, npc = npc }; }
+            Act A(string kind, double x, double y, string label, string id = null, int i = 0, Folk npc = null, (double x, double y)? look = null) { var p = F.At(x, y); return new Act { kind = kind, x = p.x, y = p.y, label = label, id = id, i = i, npc = npc, look = look is { } q ? F.At(q.x, q.y) : null }; }
             Folk N(string outfit, double x, double y, double face, bool sit = false) { var p = F.At(x, y); return new Folk { outfit = outfit, x = p.x, y = p.y, face = face, sit = sit }; }
             var map = Pack(B, 20); map.kind = "bar"; map.weather = "bar"; map.start = F.At(2.2, 6.4); map.startYaw = -Q; map.hub = map.start;
             map.act = new List<Act>
             {
                 A("trader", -4, -4.6, "Люба: расходники", "luba", 0, N("luba", -4, -7, Q)), A("trader", 7.7, -4.8, "Рая: оружие", "raya", 0, N("raya", 7.7, -7.2, Q)), A("trader", 9.8, 5.2, "Завхоз: снаряжение", "zavhoz", 0, N("zavhoz", 12.3, 5.3, Math.PI)),
-                A("bench", -12, 7.8, "Верстак"), A("stash", -13.2, 2.6, "Схрон"), A("radio", 2, -7.8, "Радиоточка: наряды"), A("exit", 2.2, 8.4, "Гермодверь: в рейд"),
+                A("bench", -12, 7.8, "Верстак", look: (-12, 9.2)), A("stash", -13.2, 2.6, "Схрон", look: (-14.4, 2.6)), A("radio", 2, -7.8, "Радиоточка: наряды", look: (2, -9.2)), A("exit", 2.2, 8.4, "Гермодверь: в рейд", look: (2.2, 9.75)),
                 A("patron", -6.4, 0.7, "Поговорить", null, 0, N("patron1", -6.4, 0.7, 0, true)), A("patron", -0.4, 3.4, "Поговорить", null, 1, N("patron2", -0.3, 3.5, -2.2, true)), A("patron", 4.5, -0.9, "Поговорить", null, 2, N("patron3", 4.5, -0.9, 2.8, true)),
             };
             return map;
@@ -542,7 +548,7 @@ namespace S20.Sim
             for (int i = 0; i < 3 && i < ex.Count; i++) { var p = Snap(B.space, ex[i]); B.exits.Add(new Exit { area = "village", name = names[i], x = p.x, y = p.y, rule = rules[i] }); }
             foreach (var q in B.spawns) { var p = Snap(B.space, q); q.x = p.x; q.y = p.y; }
             A.marks = A.marks.Select(p => Snap(B.space, p)).ToList();
-            var start = FindStart(B, 60, 24, 12); var map = Pack(B, seed); map.weather = r.Weighted(WEATHER); map.start = start; map.hub = new Pt(x, y); map.only = enemy; return map;
+            var start = FindStart(B, 60, 24, 12); var map = Pack(B, seed); map.weather = r.Weighted(WEATHER); map.start = start; map.hub = new Pt(x, y); map.only = enemy; return map.Raise();
         }
     }
 }

@@ -1,4 +1,4 @@
-// Окна бара: торговля, верстак, развитие, радиоточка, журнал, сборы в рейд, разговоры.
+// Окна бара: торговля, верстак, ремесло, радиоточка, журнал, сборы в рейд, разговоры.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -62,10 +62,10 @@ namespace S20.Client
         string craftKey = "combat"; int craftTier = 1, craftOut;
         VisualElement Craft()
         {
-            var p = P; int tier = craftTier; var rc = Data.recipes[craftKey]; var outs = rc.@out[tier]; string b = outs[Math.Min(craftOut, outs.Length - 1)]; var d = Data.items[b + "_" + tier]; var nd = p.Node("craft", craftKey, tier); double en = p.EnergyNow(U.Now()), cost = p.CraftCost(craftKey, tier); var need = rc.inputs.Select(i => (id: i.@base + "_" + tier, i.need, have: p.ResCount(i.@base, tier))).ToList(); var lack = need.Where(i => i.have < i.need).ToList();
+            var p = P; int tier = craftTier; var rc = Data.recipes[craftKey]; var outs = rc.@out[tier]; string b = outs[Math.Min(craftOut, outs.Length - 1)]; var d = Data.items[b + "_" + tier]; var nd = p.Node(craftKey, tier); double en = p.EnergyNow(U.Now()), cost = p.CraftCost(craftKey, tier); var need = rc.inputs.Select(i => (id: i.@base + "_" + tier, i.need, have: p.ResCount(i.@base, tier))).ToList(); var lack = need.Where(i => i.have < i.need).ToList();
             string why = p.bench < tier ? $"Нужен верстак {tier} уровня" : !nd.open ? $"Сначала наполните узел «{Data.tiers[tier - 1].name}»" : lack.Count > 0 ? "Не хватает ресурсов" : en < cost ? "Не хватает энергии" : null;
-            var left = Div("col lines", Data.recipes.Keys.Select(k => { var pips = Div("pips"); for (int q = 1; q <= 5; q++) { var i = Div("pip"); if (p.Node("craft", k, q).open) i.style.backgroundColor = Tier(q); pips.Add(i); } return Tap(Div("line" + (k == craftKey ? " on" : ""), Ico(Data.recipes[k].@out[1][0] + "_1"), Div("who", H(Data.classes[k]), pips)), () => { craftKey = k; craftOut = 0; Draw(); }); }));
-            var tabs = Div("tiers"); for (int q = 1; q <= 5; q++) { int k = q; bool open = p.Node("craft", craftKey, q).open; var e = Tap(Div("chip" + (q == tier ? " on" : "") + (open ? "" : " shut"), H(Data.tiers[q].name), open ? null : Glyph("lock")), () => { craftTier = k; Draw(); }); e.style.borderBottomColor = Tier(q); tabs.Add(e); }
+            var left = Div("col lines", Data.recipes.Keys.Select(k => { var pips = Div("pips"); for (int q = 1; q <= 5; q++) { var i = Div("pip"); if (p.Node(k, q).open) i.style.backgroundColor = Tier(q); pips.Add(i); } return Tap(Div("line" + (k == craftKey ? " on" : ""), Ico(Data.recipes[k].@out[1][0] + "_1"), Div("who", H(Data.classes[k]), pips)), () => { craftKey = k; craftOut = 0; Draw(); }); }));
+            var tabs = Div("tiers"); for (int q = 1; q <= 5; q++) { int k = q; bool open = p.Node(craftKey, q).open; var e = Tap(Div("chip" + (q == tier ? " on" : "") + (open ? "" : " shut"), H(Data.tiers[q].name), open ? null : Glyph("lock")), () => { craftTier = k; Draw(); }); e.style.borderBottomColor = Tier(q); tabs.Add(e); }
             var big = Div("bigpic", Ico(d.id, "pic")); big.style.borderBottomColor = Tier(tier); big.style.backgroundColor = Mix(tier, .1f); var eq = p.equip[d.cat == "weapon" ? "w1" : d.slot]; var card = Card(new Item(d.id), eq); card.AddToClassList("flat");
             var mid = Div("col make", tabs, outs.Length > 1 ? Tabs(outs.Select((o, i) => (Data.items[o + "_" + tier].name, o == b, (Action)(() => { craftOut = i; Draw(); }))).ToArray()) : null, big, Scroll("card", 520, card));
             VisualElement Need(string id, string name, int have, int n) { var e = Div("ln", Ico(id), T(name, "nm"), H($"{have} / {n}", have < n ? "sm bad" : "sm ok")); e.style.borderLeftColor = Tier(Data.items[id].tier); return grids.Tip(e, id); }
@@ -92,13 +92,13 @@ namespace S20.Client
             foreach (var t in Data.traders.Values) { var b = miss.Where(q => t.stock.Any(x => x.id == q.id)).ToList(); if (b.Count == 0) continue; miss = miss.Except(b).ToList(); if (!app.Do(new Cmd { t = "trade", trader = t.id, buy = b, dest = "stash" }).ok) return; } app.sfx.Ui("cash");
         }
 
-        /* ---------- Развитие: доска узлов ---------- */
-        string branch = "wear", selKey = "combat"; int selTier = 1;
+        /* ---------- Ремесло: доска узлов ---------- */
+        string selKey = "combat"; int selTier = 1;
         VisualElement Skills()
         {
-            const float W = 1040, Hh = 900, cx = W / 2, cy = Hh / 2, R0 = 96, DR = 70; var p = P; bool wear = branch == "wear"; var keys = wear ? Profile.WEAR_KEYS : Data.recipes.Keys.ToArray(); if (!keys.Contains(selKey)) { selKey = keys[0]; selTier = 1; }
+            const float W = 1040, Hh = 900, cx = W / 2, cy = Hh / 2, R0 = 96, DR = 70; var p = P; var keys = Data.recipes.Keys.ToArray();
             (float x, float y, float a) Pos(int i, int t) { float a = -Mathf.PI / 2 + (float)i / keys.Length * Mathf.PI * 2, r = R0 + (t - 1) * DR; return (cx + Mathf.Cos(a) * r, cy + Mathf.Sin(a) * r, a); } float Rad(int t) => 24 + t * 1.5f;
-            var info = keys.SelectMany((k, i) => Enumerable.Range(1, 5).Select(t => (k, i, t, n: p.Node(branch, k, t), at: Pos(i, t)))).ToList(); var board = Div("board"); board.style.width = W; board.style.height = Hh;
+            var info = keys.SelectMany((k, i) => Enumerable.Range(1, 5).Select(t => (k, i, t, n: p.Node(k, t), at: Pos(i, t)))).ToList(); var board = Div("board"); board.style.width = W; board.style.height = Hh;
             board.generateVisualContent += c =>
             {
                 var g = c.painter2D; void Ring(float x, float y, float r, Color col, float w, float f = 1) { g.strokeColor = col; g.lineWidth = w; g.BeginPath(); g.Arc(new Vector2(x, y), r, Angle.Degrees(-90), Angle.Degrees(-90 + 359.99f * f)); g.Stroke(); }
@@ -108,12 +108,12 @@ namespace S20.Client
                 g.fillColor = V3.Hex("#e7e1cf"); g.BeginPath(); g.Arc(new Vector2(cx, cy), 44, Angle.Degrees(0), Angle.Degrees(360)); g.Fill();
             };
             foreach (var q in info) { float r = Rad(q.t); var pic = Ico(Data.recipes[q.k].@out[q.t][0] + "_" + q.t, "pic"); var e = Div("nd" + (q.n.open ? "" : " shut"), pic, q.n.mastery > 0 ? Div("mb", H(q.n.mastery + "")) : null); e.style.width = e.style.height = r * 2; e.Put(q.at.x - r, q.at.y - r); var (k, t) = (q.k, q.t); Tap(e, () => { selKey = k; selTier = t; Draw(); }); board.Add(e); }
-            for (int i = 0; i < keys.Length; i++) { float a = Pos(i, 1).a, c = Mathf.Cos(a), r = R0 + 4 * DR + (Mathf.Abs(c) > .3f ? 44 : 48); var l = H(Data.classes[keys[i]], "ln" + (Mathf.Abs(c) > .3f ? c > 0 ? " r" : " l" : "")); l.Put(cx + c * r, Mathf.Clamp(cy + Mathf.Sin(a) * r, 14, Hh - 12)); board.Add(l); } var hub = H(wear ? "Ношение" : "Ремесло", "hub"); hub.Put(cx, cy); board.Add(hub);
-            var nd = p.Node(branch, selKey, selTier); int st = selTier; var bar = Div(null); bar.Pct(nd.open ? nd.fame / nd.req : 0); bar.style.backgroundColor = Tier(st); var tier = H(Data.tiers[st].name, "h3 tr"); tier.style.color = Tier(st);
+            for (int i = 0; i < keys.Length; i++) { float a = Pos(i, 1).a, c = Mathf.Cos(a), r = R0 + 4 * DR + (Mathf.Abs(c) > .3f ? 44 : 48); var l = H(Data.classes[keys[i]], "ln" + (Mathf.Abs(c) > .3f ? c > 0 ? " r" : " l" : "")); l.Put(cx + c * r, Mathf.Clamp(cy + Mathf.Sin(a) * r, 14, Hh - 12)); board.Add(l); } var hub = H("Ремесло", "hub"); hub.Put(cx, cy); board.Add(hub);
+            var nd = p.Node(selKey, selTier); int st = selTier; var bar = Div(null); bar.Pct(nd.open ? nd.fame / nd.req : 0); bar.style.backgroundColor = Tier(st); var tier = H(Data.tiers[st].name, "h3 tr"); tier.style.color = Tier(st);
             var side = Div("col last info", Div("row bw", H(Data.classes[selKey], "h3"), tier), Div(null, Data.recipes[selKey].@out[st].Select(b => { var d = Data.items[b + "_" + st]; var e = Div("ln", Ico(d.id), T(d.name, "nm")); e.style.borderLeftColor = Tier(st); return grids.Tip(e, d.id); })), Div("track wide", bar),
                 T(!nd.open ? $"Закрыт. Откроется, когда наполнится узел «{Data.tiers[st - 1].name}»." : nd.done ? $"Наполнен. Мастерство {nd.mastery} из {Profile.MASTERY_MAX}" + (nd.mastery < Profile.MASTERY_MAX ? $", до следующего {Math.Max(0, Math.Ceiling(nd.req + (nd.mastery + 1) * nd.req * .4 - nd.fame))}." : ".") : $"{Math.Round(nd.fame)} из {nd.req}", "txt"),
-                T(wear ? "Растёт, когда вы убиваете врагов в этом снаряжении. Наполненный узел открывает следующий уровень, дальше копится мастерство: +1,5% к урону или защите и меньше разброс за каждую ступень." : $"Растёт с каждым собранным изделием: +{Profile.CRAFT_FAME[st]}. Мастерство снижает расход энергии на 2% за ступень и возвращает часть ресурсов.", "note"));
-            return Frame("Развитие", Div("cols", board, side), Tabs(("Ношение", wear, () => { branch = "wear"; Draw(); }), ("Ремесло", !wear, () => { branch = "craft"; Draw(); })));
+                T($"Растёт с каждым собранным изделием: +{Profile.CRAFT_FAME[st]}. Наполненный узел открывает следующий уровень. Мастерство снижает расход энергии на 2% за ступень и возвращает часть ресурсов.", "note"));
+            return Frame("Ремесло", Div("cols", board, side));
         }
 
         /* ---------- Наряды, архив, учёт ---------- */

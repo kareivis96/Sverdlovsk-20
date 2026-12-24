@@ -13,6 +13,17 @@ namespace S20.Client
 {
     public static class V3
     {
+        /// <summary>Рельеф показанной комнаты.</summary>
+        public static Land land = Land.Flat;
+        public static float Ground(double x, double y) => (float)land.At(x, y);
+        /// <summary>Точка на высоте h над землёй в координатах Unity.</summary>
+        public static Vector3 On(double x, double y, double h = 0) => new Vector3((float)x, (float)(land.At(x, y) + h), -(float)y);
+        /// <summary>Нормаль склона.</summary>
+        public static Vector3 Normal(double x, double y) { var (gx, gy) = land.Slope(x, y); return new Vector3(-(float)gx, 1, (float)gy).normalized; }
+        /// <summary>Поворот предмета, который лежит на склоне. lay: насколько он следует за склоном.</summary>
+        public static Quaternion Lay(double x, double y, double yaw, float lay = 1) => Quaternion.FromToRotation(Vector3.up, Vector3.Slerp(Vector3.up, Normal(x, y), lay)) * Yaw(yaw);
+        /// <summary>Направление взгляда: угол на карте и наклон вверх.</summary>
+        public static Vector3 Dir(double yaw, double pitch) => new Vector3((float)(Math.Cos(yaw) * Math.Cos(pitch)), (float)Math.Sin(pitch), -(float)(Math.Sin(yaw) * Math.Cos(pitch)));
         /// <summary>Точка карты на высоте h в координатах Unity.</summary>
         public static Vector3 At(double x, double y, double h = 0) => new Vector3((float)x, (float)h, -(float)y);
         public static Quaternion Yaw(double a) => Quaternion.Euler(0, (float)(a * 180 / Math.PI), 0);
@@ -39,12 +50,20 @@ namespace S20.Client
         }
         public int Count => recs.Count;
         public bool Has(string k) => recs.ContainsKey(k);
+        /// <summary>Цвет и материал первой вершины модели.</summary>
+        public (Color32 c, Color32 m) Tint(string k) { if (!recs.TryGetValue(k, out var r)) return (new Color32(200, 160, 130, 255), VMesh.Mat(.8f)); int o = body + r.vo; Color32 C(int i) => new Color32(data[i], data[i + 1], data[i + 2], data[i + 3]); return (C(o + 16), C(o + 20)); }
         public Mesh Get(string k)
         {
             if (cache.TryGetValue(k, out var m)) return m; if (!recs.TryGetValue(k, out var r)) { if (missing.Add(k)) Debug.LogWarning("Нет модели " + k); return cache[k] = null; }
             m = new Mesh { name = k }; const MeshUpdateFlags F = MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds; m.SetVertexBufferParams(r.vc, LAYOUT); m.SetVertexBufferData(data, body + r.vo, 0, r.vc * 24, 0, F);
             m.SetIndexBufferParams(r.ic, r.ib == 2 ? IndexFormat.UInt16 : IndexFormat.UInt32); m.SetIndexBufferData(data, body + r.io, 0, r.ic * r.ib, F); m.SetSubMesh(0, new SubMeshDescriptor(0, r.ic), F);
-            var b = new Bounds(P(r, 0), Vector3.zero); for (int i = 1; i < r.vc; i++) b.Encapsulate(P(r, i)); b.Expand(0.1f); m.bounds = b; m.UploadMeshData(true); return cache[k] = m;
+            if (k.StartsWith("gun|")) Lens(k.Substring(4), m, r); var b = new Bounds(P(r, 0), Vector3.zero); for (int i = 1; i < r.vc; i++) b.Encapsulate(P(r, i)); b.Expand(0.1f); m.bounds = b; m.UploadMeshData(true); return cache[k] = m;
+        }
+        /// <summary>Линза ЛЦУ у всего оружия красная: в файле моделей она окрашена в цвет уровня.</summary>
+        void Lens(string gun, Mesh m, Rec r)
+        {
+            if (!(meta["guns"][gun]?["laser"] is J l) || l.arr == null) return; var at = new Vector3((float)l.arr[0].num, (float)l.arr[1].num, -(l.arr.Count > 2 ? (float)l.arr[2].num : 0)); var v = new byte[r.vc * 24]; Array.Copy(data, body + r.vo, v, 0, v.Length);
+            for (int i = 0; i < r.vc; i++) if (v[i * 24 + 22] > 0 && (P(r, i) - at).sqrMagnitude < 1.2f) { v[i * 24 + 16] = 255; v[i * 24 + 17] = 40; v[i * 24 + 18] = 26; } m.SetVertexBufferData(v, 0, 0, v.Length, 0, MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds);
         }
         Vector3 P(Rec r, int i) { int o = body + r.vo + i * 24; return new Vector3(BitConverter.ToSingle(data, o), BitConverter.ToSingle(data, o + 4), BitConverter.ToSingle(data, o + 8)); }
     }

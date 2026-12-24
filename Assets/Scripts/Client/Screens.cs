@@ -44,7 +44,7 @@ namespace S20.Client
         VisualElement Frame(string title, VisualElement body, params VisualElement[] help)
         {
             var x = Tap(Div("x", H("×")), app.CloseUi); VisualElement Tab(string n, string t, Bind k) => Tap(Div(name == n ? "on" : null, H(t), Key(In.Name(k))), () => { if (name != n) app.OpenUi(n); });
-            return Div("win", Div("head", Plate(title), Div("help", help), Div("nav", Tab("inv", "Вещи", Bind.Inv), Tab("skills", "Развитие", Bind.Skills), Tab("journal", "Журнал", Bind.Journal), app.Raid != null ? Tab("map", "Карта", Bind.Map) : null), x), body);
+            return Div("win", Div("head", Plate(title), Div("help", help), Div("nav", Tab("inv", "Вещи", Bind.Inv), Tab("skills", "Ремесло", Bind.Skills), Tab("journal", "Журнал", Bind.Journal), app.Raid != null ? Tab("map", "Карта", Bind.Map) : null), x), body);
         }
         static VisualElement Row(string a, string b, string cls = null) => Div(cls, T(a, "a"), H(b, "b"));
         static VisualElement Tabs(params (string text, bool on, Action fn)[] list) => Div("tabs", list.Select(q => Tap(Div(q.on ? "on" : null, H(q.text)), q.fn)));
@@ -76,7 +76,7 @@ namespace S20.Client
             return Frame(bar ? "Схрон и снаряжение" : c != null ? "Обыск" : "Снаряжение", Div("cols", gear, Bags(), right), Key("Ctrl"), T("+ клик: переложить"), Key(In.Name(Bind.Rotate)), T("повернуть"), bar ? Purse() : null);
         }
         public static string Many(int n, string a, string b, string c) { int q = n % 100, k = n % 10; return n + " " + (q > 10 && q < 20 ? c : k == 1 ? a : k > 1 && k < 5 ? b : c); }
-        public void SortStash() { var ord = Data.cats.Keys.ToList(); app.Do(new Cmd { t = "sort", order = P.stash.items.OrderBy(o => ord.IndexOf(o.d.cat)).ThenByDescending(o => o.d.w * o.d.h).ThenBy(o => o.id, StringComparer.Ordinal).Select(o => o.uid).ToList() }); app.sfx.Ui("move"); }
+        public void SortStash() { var ord = Data.cats.Keys.ToList(); app.Do(new Cmd { t = "sort", order = P.stash.items.OrderBy(o => ord.IndexOf(o.d.cat)).ThenByDescending(o => o.W * o.H).ThenBy(o => o.id, StringComparer.Ordinal).Select(o => o.uid).ToList() }); app.sfx.Ui("move"); }
         public void TakeAll()
         {
             var c = app.Me.open; if (c == null) return; string full = null; var to = app.Me.p.equip["pack"] != null ? new[] { "pack", "pockets" } : new[] { "pockets" };
@@ -96,13 +96,13 @@ namespace S20.Client
             return Frame("Карта", Div("cols", Div("col", sheet), Div("legend", H("Условные знаки", "h3"), Li("window", r.exitsOpen ? "#2f6d4a" : "#6f6a60", r.exitsOpen ? "Окно, открыто" : "Окно, откроется позже"), Li("nopack", "#c0651d", "Только без рюкзака"), Li("noarmor", "#c0651d", "Только без брони"), Li("quest", "#b5341c", "Место наряда"), Li("probe", "#2b5f86", "Грузовой зонд"), T($"Погода: {WEATHER[r.map.weather]}.", "note"), r.map.infected != null ? T($"Заражена область: {Data.areas[r.map.infected].name}.", "note") : null, T(r.exitsOpen ? "Все Окна открыты." : "Окна без рюкзака и без брони открыты сразу. Остальные откроются через пять минут после начала рейда.", "note"))));
         }
         /// <summary>Двигает отметки на открытой карте.</summary>
-        public void MapTick() { if (dirty && !grids.Busy) Draw(); if (name != "map" || mapSigns == null) return; var me = app.Me; var r = app.Raid; if (r == null) return; const float m = 34; float k = (860 - m * 2) / (float)r.map.size; mapSigns.Begin(); foreach (var q in TopoMap.Marks(r)) mapSigns.Put(q.id, q.glyph, q.bg, m + (float)q.x * k, m + (float)q.y * k); mapSigns.End(); mapMe.Put(m + (float)me.x * k, m + (float)me.y * k); mapMe.style.rotate = new Rotate(new Angle((float)(app.yaw * 57.29578 + 90))); mapMe.BringToFront(); }
+        public void MapTick() { if (dirty && !grids.Busy) Draw(); grids.Tick(); if (name != "map" || mapSigns == null) return; var me = app.Me; var r = app.Raid; if (r == null) return; const float m = 34; float k = (860 - m * 2) / (float)r.map.size; mapSigns.Begin(); foreach (var q in TopoMap.Marks(r)) mapSigns.Put(q.id, q.glyph, q.bg, m + (float)q.x * k, m + (float)q.y * k); mapSigns.End(); mapMe.Put(m + (float)me.x * k, m + (float)me.y * k); mapMe.style.rotate = new Rotate(new Angle((float)(app.yaw * 57.29578 + 90))); mapMe.BringToFront(); }
 
         /* ---------- Пауза, меню, итог ---------- */
         /// <summary>Памятка по управлению с теми клавишами, которые назначены сейчас.</summary>
         static VisualElement Controls()
         {
-            VisualElement R(string t, params Bind[] b) => Div("kr", Div("ks", b.Select(q => Key(In.Name(q)))), T(t)); return Div(null, R("идти", Bind.Forward, Bind.Left, Bind.Back, Bind.Right), Div("kr", Div("ks", Key("Мышь")), T("поворот персонажа и камеры")), R("огонь", Bind.Fire), R("целиться: точнее, но медленнее", Bind.Aim), R("спринт, тратит силы", Bind.Sprint), R("кувырок, тратит силы", Bind.Roll), R("перезарядка", Bind.Reload), R("оружие и нож, с ножом бегают быстрее", Bind.Gun1, Bind.Gun2, Bind.Knife), R("быстрые слоты", Bind.Quick1, Bind.Quick2, Bind.Quick3), R("обыскать, взять, говорить", Bind.Use), R("вещи", Bind.Inv), R("карта", Bind.Map), R("развитие", Bind.Skills), R("наряды и архив", Bind.Journal), R("пауза", Bind.Pause));
+            VisualElement R(string t, params Bind[] b) => Div("kr", Div("ks", b.Select(q => Key(In.Name(q)))), T(t)); return Div(null, R("идти", Bind.Forward, Bind.Left, Bind.Back, Bind.Right), Div("kr", Div("ks", Key("Мышь")), T("смотреть")), R("огонь", Bind.Fire), R("смотреть в прицел", Bind.Aim), R("спринт, тратит силы", Bind.Sprint), R("прыжок, тратит силы", Bind.Jump), R("рывок, тратит силы", Bind.Roll), R("присесть", Bind.Crouch), R("выглянуть", Bind.LeanL, Bind.LeanR), R("фонарь", Bind.Torch), R("перезарядка", Bind.Reload), R("оружие и нож, с ножом бегают быстрее", Bind.Gun1, Bind.Gun2, Bind.Knife), R("быстрые слоты", Bind.Quick1, Bind.Quick2, Bind.Quick3), R("обыскать, взять, говорить, выйти через Окно", Bind.Use), R("вещи", Bind.Inv), R("карта", Bind.Map), R("ремесло", Bind.Skills), R("наряды и архив", Bind.Journal), R("пауза", Bind.Pause));
         }
         VisualElement Pause()
         {
@@ -114,13 +114,13 @@ namespace S20.Client
         VisualElement Summary(Summary s)
         {
             bool ok = s.result == "out"; var e = Div("win summary" + (ok ? "" : " dead"), Plate(ok ? "Вы вышли" : "Вы остались в Периметре"), T(ok ? $"{s.exit}. Всё, что вынесли, при вас." : $"Причина: {s.by}. Снаряжение и добыча пропали. Утром вы проснулись у гермодвери бара.", "lead"));
-            var sum = Div("sum", Row("Время", Clock(s.time)), Row("Убито", s.kills + ""), Row("Опыт ношения", "+" + Math.Round(s.fame)), Row(!ok ? "Потеряно на" : s.gain < 0 ? "Убыток" : "Прибыток", (ok && s.gain > 0 ? "+" : "") + Money(Math.Abs(s.gain)))); if (s.notes > 0) sum.Add(Row("Записок в архив", s.notes + "")); e.Add(sum); if (s.ups != null) foreach (var u in s.ups) e.Add(Div("up", Glyph("up", Data.tiers[u.tier].color), T($"{Data.classes[u.key]}: {(u.kind == "open" ? $"открыт узел «{Data.tiers[u.tier].name}»" : $"мастерство {u.level} на узле «{Data.tiers[u.tier].name}»")}")));
+            var sum = Div("sum", Row("Время", Clock(s.time)), Row("Убито", s.kills + ""), Row(!ok ? "Потеряно на" : s.gain < 0 ? "Убыток" : "Прибыток", (ok && s.gain > 0 ? "+" : "") + Money(Math.Abs(s.gain)))); if (s.notes > 0) sum.Add(Row("Записок в архив", s.notes + "")); e.Add(sum);
             e.Add(Div("btns", Btn("В бар", app.ToBar, "red big"))); return e;
         }
         VisualElement Menu(string view)
         {
             var e = Div("start", Div("title", Div("a", H("Свердловск")), Div("b", H("20")))); bool save = app.HasSave;
-            var cut = app.Broken; if (view == "drop" && cut != null) { e.Add(H("Отказаться от рейда?", "h2 sh")); e.Add(T("Вы погибнете: снаряжение и добыча пропадут. Очнётесь в баре без вещей. Схрон, деньги и развитие останутся.", "lead sh")); e.Add(Btn("Отказаться и умереть", app.Abandon, "red big")); e.Add(Btn("Назад", () => Open("menu"))); return e; }
+            var cut = app.Broken; if (view == "drop" && cut != null) { e.Add(H("Отказаться от рейда?", "h2 sh")); e.Add(T("Вы погибнете: снаряжение и добыча пропадут. Очнётесь в баре без вещей. Схрон, деньги и узлы ремесла останутся.", "lead sh")); e.Add(Btn("Отказаться и умереть", app.Abandon, "red big")); e.Add(Btn("Назад", () => Open("menu"))); return e; }
             if (view == "new") { e.Add(H("Начать заново?", "h2 sh")); e.Add(T(cut != null ? "Схрон, деньги, открытые узлы и прерванный рейд сотрутся." : "Схрон, деньги и открытые узлы сотрутся.", "lead sh")); e.Add(Btn("Стереть и начать", () => app.Play(true), "red big")); e.Add(Btn("Назад", () => Open("menu"))); return e; }
             if (cut != null)
             {

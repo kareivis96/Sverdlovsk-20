@@ -15,9 +15,15 @@ using UnityEngine.UIElements;
 
 namespace S20.EditorTools
 {
-    /// <summary>Правила импорта картинок по папкам.</summary>
+    /// <summary>Правила импорта картинок и звуков по папкам.</summary>
     public sealed class ImportRules : AssetPostprocessor
     {
+        /// <summary>Короткие звуки лежат в памяти готовыми, длинные и петли сжаты и распаковываются на ходу.</summary>
+        void OnPreprocessAudio()
+        {
+            if (!assetPath.StartsWith("Assets/Resources/Sounds/")) return; var a = (AudioImporter)assetImporter; var s = a.defaultSampleSettings; bool big = assetPath.EndsWith(".ogg"); a.forceToMono = false; a.loadInBackground = false;
+            s.loadType = big ? AudioClipLoadType.CompressedInMemory : AudioClipLoadType.DecompressOnLoad; s.compressionFormat = big ? AudioCompressionFormat.Vorbis : AudioCompressionFormat.PCM; s.quality = .8f; s.sampleRateSetting = AudioSampleRateSetting.PreserveSampleRate; s.preloadAudioData = true; a.defaultSampleSettings = s;
+        }
         void OnPreprocessTexture()
         {
             if (!assetPath.StartsWith("Assets/Resources/")) return; var t = (TextureImporter)assetImporter; string dir = assetPath.Split('/')[2]; bool normal = assetPath.EndsWith("_n.png");
@@ -41,7 +47,7 @@ namespace S20.EditorTools
         static void Set(SerializedObject o, string path, object v)
         {
             var p = o.FindProperty(path); if (p == null) { Debug.LogError("S20: нет поля " + path + " у " + o.targetObject.GetType().Name); return; }
-            if (v is bool b) p.boolValue = b; else if (v is float f) p.floatValue = f; else if (p.propertyType == SerializedPropertyType.Enum) p.enumValueIndex = (int)v; else p.intValue = (int)v;
+            if (v is Vector2 q) p.vector2Value = q; else if (v is bool b) p.boolValue = b; else if (v is float f) p.floatValue = f; else if (p.propertyType == SerializedPropertyType.Enum) p.enumValueIndex = (int)v; else p.intValue = (int)v;
         }
         /// <summary>Материалы создаются в коде, поэтому Unity не видит, что им нужна массовая отрисовка, и без этого вырезает её из шейдеров.</summary>
         static void KeepVariants() { var o = new SerializedObject(AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset")[0]); o.FindProperty("m_InstancingStripping").intValue = 2; o.ApplyModifiedPropertiesWithoutUndo(); }
@@ -58,7 +64,7 @@ namespace S20.EditorTools
 
             var a = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(PIPE); if (!a) { a = UniversalRenderPipelineAsset.Create(r); AssetDatabase.CreateAsset(a, PIPE); }
             var o = new SerializedObject(a); Set(o, "m_SupportsHDR", true); Set(o, "m_RequireDepthTexture", true); Set(o, "m_MSAA", 4); Set(o, "m_MainLightShadowmapResolution", 4096); Set(o, "m_AdditionalLightShadowsSupported", true); Set(o, "m_AdditionalLightsShadowmapResolution", 4096); Set(o, "m_AdditionalLightsShadowResolutionTierHigh", 1024); Set(o, "m_AdditionalLightsShadowResolutionTierMedium", 1024); Set(o, "m_AdditionalLightsShadowResolutionTierLow", 512);
-            Set(o, "m_ShadowDistance", 62f); Set(o, "m_ShadowCascadeCount", 2); Set(o, "m_Cascade2Split", .52f); Set(o, "m_ShadowDepthBias", .6f); Set(o, "m_ShadowNormalBias", .6f); Set(o, "m_SoftShadowsSupported", true); Set(o, "m_SoftShadowQuality", 3); Set(o, "m_ColorGradingMode", 1); Set(o, "m_SupportsLightCookies", false); Set(o, "m_MixedLightingSupported", false); Set(o, "m_EnableLODCrossFade", false); o.ApplyModifiedPropertiesWithoutUndo(); EditorUtility.SetDirty(a);
+            Set(o, "m_ShadowDistance", 95f); Set(o, "m_ShadowCascadeCount", 3); Set(o, "m_Cascade3Split", new Vector2(.1f, .34f)); Set(o, "m_ShadowDepthBias", .6f); Set(o, "m_ShadowNormalBias", .6f); Set(o, "m_SoftShadowsSupported", true); Set(o, "m_SoftShadowQuality", 3); Set(o, "m_ColorGradingMode", 1); Set(o, "m_SupportsLightCookies", false); Set(o, "m_MixedLightingSupported", false); Set(o, "m_EnableLODCrossFade", false); o.ApplyModifiedPropertiesWithoutUndo(); EditorUtility.SetDirty(a);
             GraphicsSettings.defaultRenderPipeline = a; int cur = QualitySettings.GetQualityLevel(); for (int i = 0; i < QualitySettings.names.Length; i++) { QualitySettings.SetQualityLevel(i, false); QualitySettings.renderPipeline = a; QualitySettings.vSyncCount = 1; QualitySettings.anisotropicFiltering = AnisotropicFiltering.Enable; } QualitySettings.SetQualityLevel(cur, false);
         }
         /// <summary>Обработка картинки: тональная кривая, свечение ярких мест, виньетка.</summary>
@@ -85,7 +91,8 @@ namespace S20.EditorTools
         [MenuItem("Свердловск-20/Собрать .exe")]
         public static void Build()
         {
-            All(); string dir = Path.GetFullPath("Build/Sverdlovsk-20"); Directory.CreateDirectory(dir);
+            // Папку можно задать ключом -to: так проверочная сборка не мешает запущенной игре
+            var args = Environment.GetCommandLineArgs(); int to = Array.IndexOf(args, "-to"); All(); string dir = Path.GetFullPath(to >= 0 && to + 1 < args.Length ? args[to + 1] : "Build/Sverdlovsk-20"); Directory.CreateDirectory(dir);
             var r = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = new[] { SCENE }, locationPathName = dir + "/Sverdlovsk-20.exe", target = BuildTarget.StandaloneWindows64, options = BuildOptions.None });
             Debug.Log($"S20: сборка {r.summary.result}, ошибок {r.summary.totalErrors}, {r.summary.totalSize / 1048576} МБ, {r.summary.totalTime.TotalSeconds:0} с"); if (Application.isBatchMode) EditorApplication.Exit(r.summary.result == BuildResult.Succeeded ? 0 : 1);
         }
