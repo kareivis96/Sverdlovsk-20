@@ -22,6 +22,8 @@ namespace S20.Client
         }
         /// <summary>Случайный вариант, но не тот, что звучал только что.</summary>
         AudioClip Pick(string k) { if (!bank.TryGetValue(k, out var a)) { if (Gate("нет " + k, 1e6f)) Debug.LogError("S20: нет звука " + k); return null; } turn.TryGetValue(k, out int was); int i = a.Length == 1 ? 0 : (was + UnityEngine.Random.Range(1, a.Length)) % a.Length; turn[k] = i; return a[i]; }
+        /// <summary>Звук того, что игрок сейчас ест или чем лечится: он обрывается вместе с этим занятием.</summary>
+        AudioSource bite; AudioClip biteOf;
         void Play(string k, float v, float pan = 0, float pitch = 1, double delay = 0, float cut = 22000) { var c = Pick(k); if (!c) return; var p = pool[next++ % pool.Length]; var s = p.s; s.Stop(); s.clip = c; s.volume = v * vol; s.panStereo = pan; s.pitch = pitch; p.low.enabled = cut < 18000; p.low.cutoffFrequency = cut; played++; if (delay > 0) s.PlayDelayed((float)delay); else s.Play(); }
         /// <summary>Громкость, сторона и глухота по положению источника. За спиной звук тише, за стеной и вдали теряет верх.</summary>
         void At(string k, double x, double y, double reach, float v, double delay = 0)
@@ -48,12 +50,14 @@ namespace S20.Client
             bool mine = e.who == me.id; switch (e.t)
             {
                 case "shot": Near(e, me); double far = U.Dist(e.x, e.y, me.x, me.y); if (e.silent) At("silent", e.x, e.y, 34, .8f); else Shot(bank.ContainsKey("shot." + e.cls) ? "shot." + e.cls : "shot.assault", e, far); break;
+                case "climb": if (mine) { Play("roll", .42f); Play("thud", .2f, 0, 1.15f, .16); } else { At("roll", e.x, e.y, 16, .6f); At("thud", e.x, e.y, 16, .3f, .16); } break;
+                case "unuse": if (mine && bite && bite.clip == biteOf) bite.Stop(); break;
                 case "jump": if (mine) Play("roll", .22f); else At("roll", e.x, e.y, 14, .4f); break; case "land": { float k = Mathf.Clamp01((float)(e.r - 1.5) / 7); if (mine) Play(me.wet ? "splash" : "thud", .12f + .6f * k); else At("thud", e.x, e.y, 24, .3f + .6f * k); break; }
                 case "reload": At("magout", e.x, e.y, 16, .8f, .1); At("mag", e.x, e.y, 16, .9f, e.dur * .55); At("bolt", e.x, e.y, 16, .9f, e.dur * .86); break; case "dry": case "noammo": Play("click", .8f); break;
                 case "swap": case "roll": case "slash": At(e.t, e.x, e.y, 14, .8f); break; case "impact": if (Gate("imp", .03f)) At("impact", e.x, e.y, 26, .5f); break;
                 case "hit": if (e.player && mine) Play("hurt", .8f); else if (Gate("hit", .03f)) { At("hit", e.x, e.y, 34, .7f); if (e.byPlayer) Play("mark", .6f); } break;
                 case "death": At("death", e.x, e.y, 34, .8f); break; case "zap": At("zap", e.x, e.y, 24, .8f); break; case "burnin": At(e.kind == "groove" || e.kind == "plumb" ? e.kind : "steam", e.x, e.y, 14, .8f); break; case "growl": if (Gate("gr" + e.type, .7f)) At(bank.ContainsKey("growl." + e.type) ? "growl." + e.type : "growl.neighbor", e.x, e.y, 30, .9f); break;
-                case "spotted": if (e.rig == "gun" && Gate("sp", 1.4f)) At("shout", e.x, e.y, 34, 1); break; case "open": At("open", e.x, e.y, 14, .7f); break; case "reveal": Play(e.tier >= 3 ? "rare" : "reveal", .7f); break; case "pickup": case "drop": Play("move", .7f); break; case "note": Play("note", .8f); break; case "use": At(e.cat == "med" ? e.id == "med_1" ? "bandage" : "med" : Array.IndexOf(Hands.DRINKS, e.id) >= 0 ? "drink" : "eat", e.x, e.y, 10, .8f); break; case "exit": if (mine && e.n > 0) { window.clip = bank["window"][0]; window.volume = .5f * vol; window.Play(); } break; case "news": Play(e.siren ? "siren" : "chime", .7f); break; case "probe": At("probe", e.x, e.y, 220, 1); break; case "playerdeath": Play("end", .9f); break;
+                case "spotted": if (e.rig == "gun" && Gate("sp", 1.4f)) At("shout", e.x, e.y, 34, 1); break; case "open": At("open", e.x, e.y, 14, .7f); break; case "reveal": Play(e.tier >= 3 ? "rare" : "reveal", .7f); break; case "pickup": case "drop": Play("move", .7f); break; case "note": Play("note", .8f); break; case "use": At(e.cat == "med" ? e.id == "med_1" ? "bandage" : "med" : Array.IndexOf(Hands.DRINKS, e.id) >= 0 ? "drink" : "eat", e.x, e.y, 10, .8f); if (mine) { bite = pool[(next + pool.Length - 1) % pool.Length].s; biteOf = bite.clip; } break; case "exit": if (mine && e.n > 0) { window.clip = bank["window"][0]; window.volume = .5f * vol; window.Play(); } break; case "news": Play(e.siren ? "siren" : "chime", .7f); break; case "probe": At("probe", e.x, e.y, 220, 1); break; case "playerdeath": Play("end", .9f); break;
             }
         }
         /// <summary>Фон комнаты. Ветер ослаблен впятеро: он должен угадываться, а не заглушать шаги.</summary>

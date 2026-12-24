@@ -16,7 +16,7 @@ namespace S20.Client
     {
         public const string ME = "p1";
         public GameServer server; public IStore store; public Session ses; public View view; public Hud hud; public Screens screens; public Sfx sfx; public Settings set; public Bot bot; public UIDocument doc;
-        public double yaw, pitch; public bool inMenu, busy; Lib lib; double acc; bool tap, hop, aimOn, duckOn, runOn; int leanOn;
+        public double yaw, pitch; public bool inMenu, busy; Lib lib; double acc; bool tap, hop, aimOn, runOn, skipAim; readonly Stance stance = new Stance(); int leanOn;
         /// <summary>Отдача: сколько ещё осталось дать прицелу, на сколько он уже ушёл и должен вернуться, сколько прошло с выстрела. sway: дрожание рук в прицеле.</summary>
         double kickP, kickY, climbP, climbY, calmT; Vector2 sway; float swayT; public const float MOUSE = .0125f;
         string stamp = "", warned; int tick; float finishT; Summary finish; float settle; VisualElement load; Label tip; PanelSettings panel;
@@ -72,7 +72,7 @@ namespace S20.Client
         void Enter()
         {
             inMenu = false; if (bot?.weather != null && Raid != null) Room.map.weather = bot.weather;
-            view.Load(Room); hud.Load(Room); sfx.Ambient(Room.map.weather); hud.root.Show(true); yaw = Me.yaw; pitch = U.Clamp(Me.pitch, -1.48, 1.48); acc = 0; finish = null; tap = hop = aimOn = duckOn = runOn = false; leanOn = 0; kickP = kickY = climbP = climbY = 0; sway = default;
+            view.Load(Room); hud.Load(Room); sfx.Ambient(Room.map.weather); hud.root.Show(true); yaw = Me.yaw; pitch = U.Clamp(Me.pitch, -1.48, 1.48); acc = 0; finish = null; tap = hop = aimOn = runOn = skipAim = false; stance.Stand(); leanOn = 0; kickP = kickY = climbP = climbY = 0; sway = default;
         }
         IEnumerator Go(string title, Func<Res> fn, Action after = null)
         {
@@ -150,13 +150,15 @@ namespace S20.Client
         /// <summary>Клавиши движения и мышь. В прицеле мышь замедляется вместе с углом обзора.</summary>
         void Read(PlayerInput i, bool ui, float dt)
         {
-            if (ui) { i.mx = i.my = i.lean = 0; i.sprint = i.fire = i.aim = i.jump = false; tap = hop = aimOn = runOn = false; leanOn = 0; i.crouch = set.togCrouch ? duckOn : In.Get(Bind.Crouch) && Me.crouch > .5; return; }
+            if (ui) { i.mx = i.my = i.lean = 0; i.sprint = i.fire = i.aim = i.jump = false; tap = hop = aimOn = runOn = false; leanOn = 0; i.crouch = set.togCrouch ? stance.On : In.Get(Bind.Crouch) && Me.crouch > .5; return; }
             int A(Bind a, Bind b) => (In.Get(a) ? 1 : 0) - (In.Get(b) ? 1 : 0); bool Hold(Bind b, bool toggle, ref bool on) { if (!toggle) return on = In.Get(b); if (In.Down(b)) on = !on; return on; }
             float m = MOUSE * set.sens * (view.zoom > 1.01f ? Mathf.Tan(view.fov * Mathf.Deg2Rad / 2) / Mathf.Tan(View.Vertical(set.fov) * Mathf.Deg2Rad / 2) * set.sensAds : 1); double dx = In.Turn * m, dy = In.Look * m * set.sensY * (set.invY ? -1 : 1);
             // Если игрок сам тянет ствол вниз, возвращать его обратно уже не нужно
             if (dy < 0) climbP = Math.Max(0, climbP + dy); if (climbY * dx < 0) climbY = Math.Abs(dx) > Math.Abs(climbY) ? 0 : climbY + dx; yaw = U.AngDiff(0, yaw + dx); pitch = U.Clamp(pitch + dy, -1.48, 1.48);
-            i.mx = A(Bind.Right, Bind.Left); i.my = A(Bind.Forward, Bind.Back); if (set.togSprint && i.my <= 0) runOn = false; i.sprint = Hold(Bind.Sprint, set.togSprint, ref runOn); tap |= In.Down(Bind.Fire); i.fire = In.Get(Bind.Fire) || tap; hop |= In.Down(Bind.Jump); i.jump = In.Get(Bind.Jump) || hop;
-            i.aim = Hold(Bind.Aim, set.togAim, ref aimOn); if (set.togAim && (In.Down(Bind.Sprint) || Me.reload != null)) i.aim = aimOn = false; if (In.Down(Bind.Jump) && set.togCrouch && duckOn) { duckOn = false; hop = false; i.jump = false; } i.crouch = Hold(Bind.Crouch, set.togCrouch, ref duckOn);
+            i.mx = A(Bind.Right, Bind.Left); i.my = A(Bind.Forward, Bind.Back); if (set.togSprint && (i.my <= 0 || In.Down(Bind.Crouch))) runOn = false; i.sprint = Hold(Bind.Sprint, set.togSprint, ref runOn); tap |= In.Down(Bind.Fire); i.fire = In.Get(Bind.Fire) || tap; hop |= In.Down(Bind.Jump); i.jump = In.Get(Bind.Jump) || hop;
+            // Прицеливание во время лечения или еды отменяет их. Прицел от того же нажатия не поднимается
+            if (Me.use != null && In.Down(Bind.Aim)) { Act("cancel"); aimOn = false; skipAim = true; }
+            i.aim = !skipAim && Hold(Bind.Aim, set.togAim, ref aimOn); if (!In.Get(Bind.Aim)) skipAim = false; if (set.togAim && (In.Down(Bind.Sprint) || Me.reload != null)) i.aim = aimOn = false; if (In.Down(Bind.Jump) && set.togCrouch && stance.On) { stance.Stand(); hop = false; i.jump = false; } i.crouch = stance.Step(In.Down(Bind.Crouch), In.Get(Bind.Crouch), In.Down(Bind.Sprint), set.togCrouch);
             if (set.togLean) { if (In.Down(Bind.LeanL)) leanOn = leanOn == -1 ? 0 : -1; if (In.Down(Bind.LeanR)) leanOn = leanOn == 1 ? 0 : 1; if (i.sprint) leanOn = 0; i.lean = leanOn; } else i.lean = A(Bind.LeanR, Bind.LeanL);
         }
         /// <summary>Отдача уводит прицел за несколько сотых секунды. После очереди он возвращается примерно на две трети. В прицеле руки слегка гуляют, сильнее без сил.</summary>
@@ -164,7 +166,7 @@ namespace S20.Client
         {
             if (dt <= 0) return; double k = 1 - Math.Exp(-dt * 30), p = kickP * k, y = kickY * k; kickP -= p; kickY -= y; double was = pitch; pitch = U.Clamp(pitch + p, -1.48, 1.48); yaw = U.AngDiff(0, yaw + y); climbP += (pitch - was) * .66; climbY += y * .66; calmT += dt;
             if (calmT > .11) { double b = 1 - Math.Exp(-dt * 7.5), q = climbP * b, w = climbY * b; climbP -= q; climbY -= w; pitch -= q; yaw = U.AngDiff(0, yaw - w); }
-            var g = me.p.equip[me.active]?.d; swayT += dt * (me.stam < 25 ? 1.7f : 1); float a = me.ads < .3 || g == null ? 0 : (g.cls == "sniper" ? .0021f : g.cat == "optic" ? .0016f : g.cls == "pistol" ? .0021f : .0014f) * Mathf.Lerp(1, .55f, (float)me.crouch) * (me.stam < 25 ? 2.2f : 1) * (1 + Mathf.Min(1, (float)me.speed / 3)) * (float)me.ads;
+            var g = me.p.equip[me.active]?.d; swayT += dt * (me.stam < 25 ? 1.7f : 1); float a = me.ads < .3 || g == null ? 0 : (g.cls == "sniper" ? .0021f : g.cls == "pistol" ? .0021f : .0014f) * Mathf.Lerp(1, .55f, (float)me.crouch) * (me.stam < 25 ? 2.2f : 1) * (1 + Mathf.Min(1, (float)me.speed / 3)) * (float)me.ads;
             var to = new Vector2(Mathf.Sin(swayT * .83f) + .45f * Mathf.Sin(swayT * 2.1f + 1), Mathf.Sin(swayT * 1.31f + 2) * .8f + .4f * Mathf.Sin(swayT * 2.7f)) * a; sway = Vector2.Lerp(sway, to, 1 - Mathf.Exp(-dt * 8));
         }
         void Keys()

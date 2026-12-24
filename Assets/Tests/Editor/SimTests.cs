@@ -174,12 +174,18 @@ namespace S20.Tests
             room.conts.Add(c); it = new Item("ammo545_1", 30); c.grid.Add(it); Assert.IsTrue(g.Command("a", new Cmd { t = "move", from = L("loot", it), to = At("pockets", 2, 1) }).ok); Assert.AreEqual(60, stack.n); Assert.AreEqual(20, p.pockets.At(2, 1).n);
             Assert.AreEqual(0, Inv.Give(p.Bags(), "ammo545_1", 25)); Assert.AreEqual(45, p.pockets.At(2, 1).n); Assert.AreEqual(2, pk.items.Count + p.pockets.items.Count);
         }
-        [Test] public void T16_Бинокль_в_слоте_оружия()
+        [Test] public void T16_Бинокль_из_старой_записи_возвращается_деньгами()
         {
-            var p = Profile.Create(); Assert.IsTrue(Data.traders["luba"].stock.Any(x => x.id == "binoc_1")); Assert.IsTrue(p.Trade("luba", new List<(string, int)> { ("binoc_1", 1) }, NoSell, "stash").ok);
-            var b = p.stash.items.Find(o => o.id == "binoc_1"); Assert.IsFalse(p.Move(L("stash", b), new Loc { c = "equip", slot = "knife" }).ok); Assert.IsTrue(p.Move(L("stash", b), new Loc { c = "equip", slot = "w1" }).ok); Assert.AreSame(b, p.equip["w1"]);
-            var room = new RaidRoom(MapGen.GenerateVillage(3)); room.npcs.Clear(); var me = room.AddPlayer("a", p); Assert.AreEqual("w2", me.active); room.SelectSlot(me, "w1"); Assert.AreEqual("w1", me.active); me.input.fire = true; for (int i = 0; i < 60; i++) room.Step(TICK); room.StartReload(me);
-            Assert.AreEqual(0, room.bullets.Count); Assert.IsNull(me.reload); Assert.IsFalse(room.events.Any(e => e.t == "shot" || e.t == "dry" || e.t == "noammo")); room.OnPlayerDeath(me, new Hurt { kind = "repeat" }); Assert.AreEqual("pm_1", p.lost.gun);
+            Assert.IsFalse(Data.items.ContainsKey("binoc_1")); Assert.IsFalse(Data.traders["luba"].stock.Any(x => x.id == "binoc_1")); var p = Profile.Create(); p.equip["w2"] = null; string old = SaveFormat.ToJson(p), one = "{\"id\":\"binoc_1\",\"n\":1,\"x\":0,\"y\":20,\"r\":0}";
+            string with = old.Replace("\"stash\":[", "\"stash\":[" + one + ",").Replace("\"w2\":null", "\"w2\":" + one); Assert.AreEqual(old.Length + one.Length * 2 + 1 - 4, with.Length, "запись устроена иначе");
+            var q = SaveFormat.FromJson(with); Assert.AreEqual(p.money + 5600, q.money); Assert.AreEqual(p.stash.items.Count, q.stash.items.Count); Assert.IsNull(q.equip["w2"]); Assert.AreEqual(p.money + 5600, SaveFormat.FromJson(SaveFormat.ToJson(q)).money, "второй раз не платят");
+            // Прерванный рейд: бинокль был в руках и в ящике
+            InDir(dir =>
+            {
+                string file = Path.Combine(dir, "a.raid.json"); var st = new FileStore(dir); var g = Busy(st, 4, out var s); s.me.active = "w2"; double money = s.profile.money; g.Command("a", new Cmd { t = "suspend" }); st.Flush(); string raid = File.ReadAllText(file); var m = System.Text.RegularExpressions.Regex.Match(raid, "\"w2\":(null|\\{[^}]*\\})"); Assert.IsTrue(m.Success);
+                raid = raid.Substring(0, m.Index) + "\"w2\":" + one + raid.Substring(m.Index + m.Length); int at = raid.IndexOf("\"items\":[{", raid.IndexOf("\"conts\":")); Assert.Greater(at, 0); raid = raid.Insert(at + 9, one + ","); File.WriteAllText(file, raid);
+                st = new FileStore(dir); var g2 = new GameServer(st); var again = g2.Join("a"); Assert.IsNotNull(again.raid); Assert.IsTrue(g2.Command("a", new Cmd { t = "resume" }).ok); Assert.AreEqual("raid", again.room.kind); Assert.IsNull(again.profile.equip["w2"]); Assert.AreEqual(money + 2800, again.profile.money); again.me.input.fire = true; for (int i = 0; i < 90; i++) g2.Tick(TICK); Assert.IsNull(again.me.summary); st.Flush();
+            });
         }
         [Test] public void T17_Сохранение_и_загрузка_профиля()
         {
@@ -230,6 +236,27 @@ namespace S20.Tests
             var full = new Item("pack_2"); full.grid.Add(new Item("bread")); p.stash.items.Clear(); p.stash.Place(full, 0, 0); Assert.IsFalse(p.Fold(L("stash", full)).ok); Assert.IsFalse(p.Fold(L("stash", new Item("bread"))).ok);
             p.equip["pack"].grid.items.Clear(); for (int i = 2; i < 4; i++) for (int j = 0; j < 2; j++) p.pockets.Place(new Item("nails"), i, j); Assert.IsTrue(p.pockets.Take(big.uid) != null); p.pockets.Place(big, 0, 0, 0); Assert.IsTrue(p.Move(L("pockets", big), new Loc { c = "equip", slot = "pack" }).ok); Assert.AreSame(big, p.equip["pack"]); Assert.IsFalse(big.fold); var old = p.pockets.items.Single(o => o.d.cat == "pack"); Assert.AreEqual("pack_1", old.id); Assert.IsTrue(old.fold);
             p.pockets.items.Clear(); Assert.IsTrue(p.Move(new Loc { c = "equip", slot = "pack" }, new Loc { c = "pockets" }).ok); Assert.IsNull(p.equip["pack"]); Assert.IsTrue(p.pockets.items.Single().fold); p.stash.items.Clear(); Assert.IsTrue(p.Move(L("pockets", big), new Loc { c = "stash" }).ok); Assert.IsTrue(p.stash.items.Single().fold);
+        }
+        [Test] public void T27_Применение_можно_отменить()
+        {
+            var g = Village(11, out var s, out var room); var me = s.me; var it = new Item("med_2", 2); s.profile.pockets.items.Clear(); s.profile.pockets.Add(it); me.hp = 40;
+            Assert.IsTrue(g.Command("a", new Cmd { t = "use", from = L("pockets", it) }).ok); for (int i = 0; i < 20; i++) g.Tick(TICK); Assert.IsNotNull(me.use); room.events.Clear();
+            Assert.IsTrue(g.Command("a", new Cmd { t = "action", a = "cancel" }).ok); Assert.IsNull(me.use); Assert.IsTrue(room.events.Any(e => e.t == "unuse")); for (int i = 0; i < 60 * 6; i++) g.Tick(TICK); Assert.AreEqual(2, it.n, "аптечка цела"); Assert.AreEqual(40, me.hp, 1e-9); Assert.IsNull(me.heal);
+            // Из ящика тоже
+            var c = Box(room, me, new Item("med_2", 2)); it = c.grid.items[0]; Assert.IsTrue(g.Command("a", new Cmd { t = "use", from = L("loot", it) }).ok); g.Tick(TICK); g.Command("a", new Cmd { t = "action", a = "cancel" }); Assert.IsNull(me.use); Assert.AreEqual(2, it.n);
+        }
+        [Test] public void T28_Расходники_сначала_в_карманы()
+        {
+            var g = Village(11, out var s, out var room); var me = s.me; var p = s.profile; var pk = p.equip["pack"].grid; p.pockets.items.Clear(); pk.items.Clear(); Res Take(Item it) => g.Command("a", new Cmd { t = "move", from = L("loot", it), to = new Loc { c = "bags" } });
+            var c = Box(room, me, new Item("med_1", 2), new Item("bread"), new Item("ammo545_1", 40), new Item("nails", 3), new Item("motor")); foreach (var it in c.grid.items.ToList()) Assert.IsTrue(Take(it).ok, it.id); Assert.AreEqual(0, c.grid.items.Count);
+            CollectionAssert.AreEquivalent(new[] { "med_1", "bread", "ammo545_1" }, p.pockets.items.Select(o => o.id)); CollectionAssert.AreEquivalent(new[] { "nails", "motor" }, pk.items.Select(o => o.id));
+            // Начатая стопка важнее кармана, а из полных карманов расходник идёт в рюкзак
+            p.pockets.items.Clear(); pk.items.Clear(); pk.Place(new Item("med_1"), 0, 0); c = Box(room, me, new Item("med_1", 1)); Assert.IsTrue(Take(c.grid.items[0]).ok); Assert.AreEqual(2, pk.At(0, 0).n); Assert.AreEqual(0, p.pockets.items.Count);
+            for (int i = 0; i < 8; i++) p.pockets.Place(new Item("tape"), i % 4, i / 4); c = Box(room, me, new Item("stew")); Assert.IsTrue(Take(c.grid.items[0]).ok); Assert.IsTrue(pk.items.Any(o => o.id == "stew"));
+            // Остаток стопки, который не влез в карманы, не теряется и не застревает в ящике
+            p.pockets.items.Clear(); pk.items.Clear(); int st = Data.items["ammo545_1"].stack; for (int i = 0; i < 7; i++) p.pockets.Place(new Item("tape"), i % 4, i / 4); p.pockets.Place(new Item("ammo545_1", st - 10), 3, 1); c = Box(room, me, new Item("ammo545_1", 30)); Assert.IsTrue(Take(c.grid.items[0]).ok); Assert.AreEqual(0, c.grid.items.Count); Assert.AreEqual(st, p.pockets.At(3, 1).n); Assert.AreEqual(20, pk.items.Single().n);
+            // Покупка с собой: карманы, рюкзак и только потом схрон
+            p = Profile.Create(); p.pockets.items.Clear(); p.equip["pack"].grid.items.Clear(); p.stash.items.Clear(); p.stash.Add(new Item("med_1")); p.money = 1e6; Assert.IsTrue(p.Trade("luba", new List<(string, int)> { ("med_1", 2), ("bread", 1) }, NoSell).ok); Assert.AreEqual(2, Inv.Count(new List<Grid> { p.pockets }, o => o.id == "med_1")); Assert.AreEqual(1, p.stash.items.Single().n);
         }
         /* ---------- Прерванный рейд ---------- */
         static void InDir(Action<string> fn) { string dir = Path.Combine(Path.GetTempPath(), "s20-raid-" + U.Uid()); fn(dir); Directory.Delete(dir, true); }

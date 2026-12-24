@@ -5,7 +5,6 @@ import { Kit } from '/src/client/models/props/kit.js';
 import { outfit, bareOutfit } from '/src/client/models/outfits.js';
 import { Humanoid, Quadruped } from '/src/client/models/actor.js';
 import { itemModel } from '/src/client/models/items.js';
-import { binocular } from '/unity-models.mjs';
 import { weaponModel } from '/src/client/models/weapons.js';
 import { surface, groundDetail, sprite } from '/src/client/gfx/textures.js';
 import { Icons } from '/src/client/gfx/icons.js';
@@ -74,7 +73,6 @@ async function actors() {
   for (const k of ['dog', 'hog']) { const q = new Quadruped(k); B.add(`quad|${k}|body`, q.body.geometry); B.add(`quad|${k}|head`, q.head.geometry); B.add(`quad|${k}|jaw`, q.jaw.geometry); B.add(`quad|${k}|tail`, q.tail.geometry); B.add(`quad|${k}|leg`, q.legs[0][0].geometry); B.add(`quad|${k}|shin`, q.legs[0][1].geometry); }
   for (const id in ITEMS) if (ITEMS[id].cat === 'artifact' || ITEMS[id].cat === 'quest') B.add(`item|${id}`, itemModel(ITEMS[id]).geometry());
   const guns = {}; for (const id in ITEMS) { const d = ITEMS[id]; if (d.cat !== 'weapon' && d.cat !== 'knife') continue; const m = weaponModel(d.base, d.tier); B.add(`gun|${d.base}|${d.tier}`, m.geometry()); guns[`${d.base}|${d.tier}`] = { grip: m.meta.grip, fore: m.meta.fore || null, mag: m.meta.mag || null, muzzle: m.meta.muzzle || null, laser: m.meta.laser || null, pistol: !!m.meta.pistol, knife: !!m.meta.knife }; }
-  { const m = binocular(); B.add('gun|binoc|1', m.geometry()); guns['binoc|1'] = { grip: m.meta.grip, fore: m.meta.fore, mag: null, muzzle: null, laser: null, pistol: false, knife: false, optic: true }; }
   B.meta = { guns }; await B.save('Models/actors');
 }
 async function textures() {
@@ -87,7 +85,6 @@ async function textures() {
 async function icons() {
   const I = new Icons(); let n = 0; for (const id in ITEMS) { const d = ITEMS[id], u = I.shoot(I.model(d), d.w, d.h, d.cat === 'armor' ? 0.97 : 0.88, 96); await save(`Icons/${id}.png`, await (await fetch(u)).blob()); n++; }
   const shot = async (g, name, ...a) => save(name, await (await fetch(I.shoot(g, ...a))).blob());
-  { const g = new THREE.Group(); g.add(new THREE.Mesh(binocular().geometry(), I.mat)); g.rotation.set(0.62, -0.62, 0); await shot(g, 'Icons/binoc_1.png', 2, 1, 0.9, 96); n++; }
   for (const k of FOLK) { const f = new Humanoid({ kind: k, mat: I.mat }); f.update(0.016, { x: 0, y: 0, yaw: 0, speed: 0 }); const w = new THREE.Group(); f.root.rotation.y = 0; w.add(f.root); w.rotation.set(0.05, -1.05, 0); await shot(w, `Portraits/${k}.png`, 2, 2, 1, 160, [1.75, 0.44]); }
   log(`Иконок ${n}, портретов ${FOLK.length}`);
 }

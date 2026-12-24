@@ -99,10 +99,14 @@ namespace S20.Sim
         }
 
 
-        /// <summary>В слоте оружие, а не бинокль.</summary>
-        public bool Armed(string slot) => equip[slot]?.d.cat == "weapon";
+        public bool Armed(string slot) => equip[slot] != null;
 
         /* ---------- Перемещение предметов ---------- */
+        /// <summary>Расходники: лекарства, еда, патроны. Сами они ложатся в карманы, пока там есть место, а остальные вещи в рюкзак.</summary>
+        public static bool Handy(ItemDef d) => d.cat == "med" || d.cat == "food" || d.cat == "ammo";
+        string[] Order(ItemDef d) => equip["pack"] == null ? new[] { "pockets" } : Handy(d) ? new[] { "pockets", "pack" } : new[] { "pack", "pockets" };
+        /// <summary>Карманы и рюкзак в том порядке, в каком их занимает эта вещь.</summary>
+        public List<Grid> Bags(ItemDef d) => Order(d).Select(c => GridOf(c)).ToList();
         public Grid GridOf(string c, Cont loot = null) => c == "pockets" ? pockets : c == "stash" ? stash : c == "pack" ? equip["pack"]?.grid : c == "loot" ? loot?.grid : null;
         static string SlotKind(string slot) => slot == "w1" || slot == "w2" ? "weapon" : slot;
         Res CheckSlot(string slot, Item it)
@@ -117,6 +121,12 @@ namespace S20.Sim
             var it = fe ? equip[from.slot] : src?.Find(from.uid);
             if (it == null) return Res.Err("Предмета уже нет");
             var d = it.d; int x, y, r;
+
+            if (to.c == "bags")
+            { // к себе, куда вещи положено. Остаток стопки идёт дальше по порядку
+                Res last = null; bool some = false; foreach (var c in Order(d)) { if (c == from.c || (fe && from.slot == "pack" && c == "pack")) continue; last = Move(from, new Loc { c = c }, loot, inRaid); some |= last.ok; if (last.ok && (fe ? equip[from.slot] != it : src.Find(it.uid) == null)) return last; }
+                return some ? Res.Ok() : last ?? Res.Err("Нет места");
+            }
 
             if (to.c == "equip")
             {
@@ -295,8 +305,8 @@ namespace S20.Sim
             double income = sum;
             foreach (var b in buy) { if (!t.stock.Any(x => x.id == b.id) || b.n <= 0) return Res.Err("Такого товара нет"); sum -= Data.items[b.id].price * b.n; }
             if (c.money + sum < 0) return Res.Err("Не хватает денег");
-            var primary = new List<Grid>(); if (dest != "stash") { primary.AddRange(c.Bags()); primary.Reverse(); } primary.Add(c.stash);
-            foreach (var b in buy) if (Inv.Give(primary, b.id, b.n) > 0) return Res.Err("Покупки не помещаются");
+            // Купленное с собой уходит в схрон, только когда в карманах и рюкзаке нет места
+            foreach (var b in buy) { int left = dest == "stash" ? b.n : Inv.Give(c.Bags(Data.items[b.id]), b.id, b.n); if (left > 0 && Inv.Give(new List<Grid> { c.stash }, b.id, left) > 0) return Res.Err("Покупки не помещаются"); }
             c.money += sum; c.earned += income; Assign(c);
             return new Res { ok = true, sum = sum };
         }
@@ -306,7 +316,6 @@ namespace S20.Sim
         {
             if (!NeedsCharity()) return Res.Err("Вам есть с чем идти");
             var g = Bags(); g.Add(stash);
-            if (equip["w1"] != null) { if (!stash.Add(equip["w1"])) return Res.Err("В схроне нет места под бинокль"); equip["w1"] = null; }
             equip["w1"] = new Item("pm_1") { mag = 8, magId = "ammo9mm_1" }; equip["pack"] ??= new Item("pack_1"); equip["armor"] ??= new Item("combat_1");
             Inv.Give(g, "ammo9mm_1", 60); Inv.Give(g, "med_1", 2); return Res.Ok();
         }

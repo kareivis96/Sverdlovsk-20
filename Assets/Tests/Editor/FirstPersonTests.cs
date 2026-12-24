@@ -57,8 +57,8 @@ namespace S20.Tests
             var (room, me) = Field((B, F) => { B.Cont(F, "drop", -5, 0); B.Wall(F, 0, -8, 0, 8, "brick", new[] { new Gap(0, 1.6, "window") }, 3, 0.4); });
             me.input.yaw = 0; me.input.my = 1; Run(room, 2); Assert.Less(me.x, 24.5, "ящик не пускает"); Assert.AreEqual(0, me.z, 0.01);
             SimTests.Place(room, me, 26, 30); double top = 0; me.input.my = 0; me.input.jump = true; Run(room, 1, () => top = Math.Max(top, me.z)); Assert.AreEqual(0, me.z, 0.001, "приземлился"); Assert.Greater(top, 0.8); Assert.Less(top, 1.1); double again = 0; Run(room, 1, () => again = Math.Max(again, me.z)); Assert.AreEqual(0, again, 1e-9, "удержание не прыгает снова");
-            // Окно: стоя не влезть, прыжок с приседом проводит внутрь
-            SimTests.Place(room, me, 28, 30); me.input = new PlayerInput { yaw = 0, my = 1 }; Run(room, 2); Assert.Less(me.x, 29.9, "стена под окном держит"); me.input.jump = true; Run(room, 2); Assert.Less(me.x, 29.9, "в полный рост окно не пускает");
+            // Окно: шагом не войти, с прыжка игрок перелезает через подоконник. Прыжок с приседом издали тоже проводит внутрь
+            SimTests.Place(room, me, 28, 30); me.input = new PlayerInput { yaw = 0, my = 1 }; Run(room, 2); Assert.Less(me.x, 29.9, "стена под окном держит"); me.input.jump = true; Run(room, 2); Assert.Greater(me.x, 30.5, "через подоконник"); Assert.AreEqual(0, me.z, 0.01); Assert.IsNull(me.climb);
             SimTests.Place(room, me, 28.4, 30); me.input = new PlayerInput { yaw = 0, my = 1, jump = true, crouch = true }; Run(room, 2.5, () => me.input.jump = !me.air && me.x < 30 && !me.input.jump); Assert.Greater(me.x, 30.5, "прыжок с приседом проводит через окно");
             // Под низким нельзя встать
             var (r2, m2) = Field((B, F) => B.space.AddAir(Col.Box(20, 30, 3, 3, 0, 1.6), 1.3)); m2.crouch = 1; m2.input.crouch = true; Run(r2, .2); m2.input.crouch = false; Run(r2, .5); Assert.Greater(m2.crouch, 0.9, "над головой низко"); SimTests.Place(r2, m2, 25, 30); Run(r2, .5); Assert.AreEqual(0, m2.crouch, 0.01);
@@ -122,6 +122,62 @@ namespace S20.Tests
         {
             var g = new GameServer(new MemoryStore()); var s = g.Join("a"); g.Command("a", new Cmd { t = "raid", seed = 4 }); var room = (RaidRoom)s.room; room.npcs.Clear(); s.me.input.crouch = true; s.me.input.pitch = -0.3; for (int i = 0; i < 60; i++) g.Tick(TICK); double z = s.me.z; Assert.AreEqual(room.Ground(s.me.x, s.me.y), z, 0.05);
             Assert.IsTrue(g.Command("a", new Cmd { t = "suspend" }).ok); Assert.IsTrue(g.Command("a", new Cmd { t = "resume" }).ok); Assert.AreEqual(z, s.me.z, 0.01); Assert.AreEqual(1, s.me.crouch, 0.01); Assert.AreEqual(-0.3, s.me.pitch, 0.001);
+        }
+        [Test] public void F14_Спринт_поднимает_из_приседа()
+        {
+            // Удержание: Ctrl зажат, нажатие Shift поднимает, новое нажатие Ctrl снова сажает
+            var k = new Stance(); Assert.IsTrue(k.Step(true, true, false, false)); Assert.IsTrue(k.Step(false, true, false, false)); Assert.IsFalse(k.Step(false, true, true, false)); Assert.IsFalse(k.Step(false, true, false, false), "Ctrl всё ещё зажат"); Assert.IsFalse(k.Step(false, false, false, false)); Assert.IsTrue(k.Step(true, true, false, false)); Assert.IsFalse(k.Step(false, false, false, false));
+            Assert.IsTrue(k.Step(true, true, false, false)); k.Step(false, false, false, false); Assert.IsFalse(k.Step(false, false, false, true), "смена режима сама не сажает"); Assert.IsTrue(k.Step(true, true, false, true));
+            // Переключение: присед остаётся без клавиши, спринт его снимает насовсем
+            k = new Stance(); Assert.IsTrue(k.Step(true, true, false, true)); Assert.IsTrue(k.Step(false, false, false, true)); Assert.IsFalse(k.Step(false, false, true, true)); Assert.IsFalse(k.Step(false, false, false, true)); Assert.IsTrue(k.Step(true, true, false, true), "одно нажатие снова сажает"); Assert.IsFalse(k.Step(true, true, false, true));
+            // В правилах игрок встаёт и сразу бежит
+            var (room, me) = Field(); me.input.crouch = true; me.input.my = 1; Run(room, .5); Assert.AreEqual(1, me.crouch, 1e-9); me.input.crouch = false; me.input.sprint = true; Run(room, .5); Assert.AreEqual(0, me.crouch, 1e-9); Assert.IsTrue(me.sprint);
+        }
+        [Test] public void F15_Перелезает_через_то_что_по_грудь()
+        {
+            // Каждому препятствию своя дорожка: игрок идёт на него и жмёт прыжок у самого края
+            (double x, double z, bool climbed, double sec) Try(Action<Space> put, double yaw = 0, bool sprint = false, double from = 28.6, double stam = 100)
+            {
+                var (r, m) = Field((B, F) => put(B.space)); SimTests.Place(r, m, from, 30); m.stam = stam; m.input = new PlayerInput { yaw = yaw, my = 1, sprint = sprint }; Run(r, .35); m.input.jump = true; r.Step(TICK); bool c = m.climb != null; double T = m.climb?.T ?? 0; Run(r, .2); if (c) { Assert.IsFalse(m.sprint); m.input.fire = true; } Run(r, 1.2); Assert.IsNull(m.climb); return (m.x, m.z, c, T);
+            }
+            Action<Space> Wall(double h, double half) => s => s.Add(Col.Box(30, 30, half, 4, 0, h));
+            foreach (double h in new[] { .5, .9, 1.1, 1.4 }) { var q = Try(Wall(h, .15)); Assert.IsTrue(q.climbed, $"высота {h}"); Assert.Greater(q.x, 30.4, $"высота {h}: на той стороне"); Assert.AreEqual(0, q.z, .01); Assert.Less(q.sec, .9); Assert.Greater(q.sec, .35); }
+            var tall = Try(Wall(1.7, .15)); Assert.IsFalse(tall.climbed, "выше груди не залезть"); Assert.Less(tall.x, 29.6);
+            // Широкое: остаётся наверху и идёт по нему дальше
+            var (r2, m2) = Field((B, F) => B.space.Add(Col.Box(32, 30, 2, 4, 0, 1))); SimTests.Place(r2, m2, 29.4, 30); m2.input = new PlayerInput { yaw = 0, my = 1, jump = true }; r2.Step(TICK); Assert.IsNotNull(m2.climb); Assert.IsFalse(m2.climb.over); m2.input.my = 0; Run(r2, 1.2); Assert.AreEqual(1, m2.z, .01); Assert.Greater(m2.x, 30); Assert.AreEqual(0, m2.crouch, .01, "встал во весь рост");
+            // За забором стена вплотную: приземлиться некуда, сверху на тонком не устоять
+            var shut = Try(s => { s.Add(Col.Box(30, 30, .05, 4, 0, 1.35)); s.Add(Col.Box(30.4, 30, .15, 4, 0, 3)); }); Assert.IsFalse(shut.climbed); Assert.Less(shut.x, 29.9);
+            // Над забором низкая труба: пролезть негде
+            Assert.IsFalse(Try(s => { s.Add(Col.Box(30, 30, .15, 4, 0, 1)); s.AddAir(Col.Box(30, 30, 1, 4, 0, 3), 1.6); }).climbed);
+            // Боком и без сил не перелезть, наискось можно
+            Assert.IsFalse(Try(Wall(1, .15), 1.45).climbed); Assert.IsTrue(Try(Wall(1, .15), .6).climbed); Assert.IsFalse(Try(Wall(1, .15), 0, false, 28.6, 5).climbed); Assert.Less(Try(Wall(1, .15), 0, true, 27.6).sec, Try(Wall(1, .15)).sec, "с разбега быстрее");
+            // Рано нажатый и удержанный прыжок переходит в перелезание у самого края, отпущенный остаётся прыжком
+            foreach (bool hold in new[] { true, false }) { var (r5, m5) = Field((B, F) => B.space.Add(Col.Box(30, 30, .15, 4, 0, 1.2))); SimTests.Place(r5, m5, 26.6, 30); m5.input = new PlayerInput { yaw = 0, my = 1, sprint = true }; Run(r5, .25); m5.input.jump = true; r5.Step(TICK); Assert.IsNull(m5.climb); Assert.IsTrue(m5.air); m5.input.jump = hold; Run(r5, 1.6); if (hold) Assert.Greater(m5.x, 30.4); else Assert.Less(m5.x, 29.9); }
+            // Прыжок на месте у ящика остаётся прыжком
+            var (r3, m3) = Field((B, F) => B.space.Add(Col.Box(30, 30, .15, 4, 0, 1))); SimTests.Place(r3, m3, 29.4, 30); m3.input = new PlayerInput { yaw = 0, jump = true }; r3.Step(TICK); Assert.IsNull(m3.climb); Assert.IsTrue(m3.air);
+            // Перелезание бросает лечение и перезарядку, а запись рейда посреди него помнит место перед препятствием
+            var (r4, m4) = Field((B, F) => B.space.Add(Col.Box(30, 30, .15, 4, 0, 1)), "ak74_2"); SimTests.Place(r4, m4, 29.4, 30); m4.p.equip["w1"].mag = 1; Inv.Give(m4.p.Bags(), "ammo545_1", 60); r4.StartReload(m4); Assert.IsNotNull(m4.reload); m4.input = new PlayerInput { yaw = 0, my = 1, jump = true }; r4.Step(TICK); Assert.IsNotNull(m4.climb); Assert.IsNull(m4.reload); double x0 = m4.climb.x0; Run(r4, .3); Assert.AreEqual(Math.Round(x0, 3), J.Parse(r4.Snapshot(m4))["me"].N("x"), 1e-9);
+        }
+        [Test] public void F16_Нож_бьёт_когда_лезвие_дошло()
+        {
+            var (room, me) = Field(); var n = Foe(room, 21.4, 30); n.hp = n.maxhp = 500; room.SelectSlot(me, "knife"); Run(room, .6, () => Freeze(n)); me.input.fire = true; room.Step(TICK); Freeze(n); Assert.AreEqual(500, n.hp, "замах ещё не удар"); me.input.fire = false; Run(room, .15, () => Freeze(n)); double one = 500 - n.hp; Assert.Greater(one, 10);
+            // Смена оружия на замахе отменяет удар
+            Run(room, 1, () => Freeze(n)); me.input.fire = true; room.Step(TICK); me.input.fire = false; room.SelectSlot(me, "w1"); Run(room, .3, () => Freeze(n)); Assert.AreEqual(500 - one, n.hp, 1e-9);
+        }
+        [Test] public void F17_На_карте_перелезание_не_застревает()
+        {
+            int tries = 0, done = 0, tops = 0; var fails = new Dictionary<string, int>(); foreach (int seed in new[] { 4242, 7, 31 })
+            {
+                var room = new RaidRoom(seed); room.npcs.Clear(); room.anoms.Clear(); var me = room.AddPlayer("a", Profile.Create()); me.p.equip["armor"] = new Item("science_1"); var S = room.space; var rng = new Rng((uint)seed); var low = S.cols.Where(c => c.h >= .5 && c.h <= 1.4 && c.lo < .3).ToList();
+                for (int k = 0; k < 500; k++)
+                {
+                    var c = rng.Pick(low); double a = rng.Range(0, Math.PI * 2), R = Math.Max(c.Ex, c.Ey) + 2; double x = c.x + Math.Cos(a) * R, y = c.y + Math.Sin(a) * R, yaw = a + Math.PI; if (x < 3 || y < 3 || x > S.size - 3 || y > S.size - 3) continue;
+                    double d = S.Cast(x, y, room.Ground(x, y) + .47, Math.Cos(yaw), Math.Sin(yaw), 0, R + 1); if (S.hitCol != c || d < .5) continue; x += Math.Cos(yaw) * (d - .45); y += Math.Sin(yaw) * (d - .45); if (!S.Free(x, y, .34)) continue;
+                    SimTests.Place(room, me, x, y); me.hp = 100; me.stam = 100; me.crouch = 0; me.jumped = false; me.climb = null; me.input = new PlayerInput { yaw = yaw, my = 1, jump = true }; double g0 = me.z; room.Step(TICK); tries++; if (me.climb == null) { string w = c.tag ?? "?"; fails[w] = fails.TryGetValue(w, out int q) ? q + 1 : 1; continue; } done++; if (!me.climb.over) tops++; double top = me.climb.top; me.input.my = 0;
+                    Run(room, 1.6); string at = $"seed {seed}, {c.tag} {c.x:0.0} {c.y:0.0}, угол {a:0.00}"; Assert.IsNull(me.climb, at); Assert.IsFalse(me.air, at + ": не приземлился"); Assert.LessOrEqual(top - g0, 1.75, at); Assert.LessOrEqual(me.z, top + .45, at + ": выше препятствия"); Assert.GreaterOrEqual(me.z, room.Ground(me.x, me.y) - .3, at + ": под землёй"); Assert.IsFalse(S.Blocked(me.x, me.y, .27, me.z + Room.STEP + .02, me.z + Room.TALL_LOW), at + ": застрял"); Assert.AreEqual(100, me.hp, 1e-9, at);
+                }
+            }
+            Assert.Greater(tries, 400); Assert.Greater(done / (double)tries, .9, $"перелез {done} из {tries}, наверху остался {tops}; отказы: " + string.Join(", ", fails.OrderByDescending(e => e.Value).Take(8).Select(e => e.Key + " " + e.Value)));
         }
     }
 }

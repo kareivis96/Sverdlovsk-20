@@ -140,9 +140,9 @@ namespace S20.Sim
         public Res Interact(Player p)
         {
             var n = Nearest(p); if (n == null) return Leave(p);
-            if (n.kind == "mark") { if (Inv.Give(p.p.Bags(), n.mark.item, 1) > 0) return Res.Err("В рюкзаке нет места"); marks.Remove(n.mark); Emit(new Ev { t = "pickup", who = p.id, id = n.mark.item }); return Res.Ok(); }
+            if (n.kind == "mark") { if (Inv.Give(p.p.Bags(Data.items[n.mark.item]), n.mark.item, 1) > 0) return Res.Err("В рюкзаке нет места"); marks.Remove(n.mark); Emit(new Ev { t = "pickup", who = p.id, id = n.mark.item }); return Res.Ok(); }
             var c = n.cont;
-            if (c.type == "art") { var it = c.grid.items.FirstOrDefault(); if (it != null && Inv.Give(p.p.Bags(), it.id, 1) > 0) return Res.Err("В рюкзаке нет места"); conts.Remove(c); if (it != null) Emit(new Ev { t = "pickup", who = p.id, id = it.id }); return Res.Ok(); }
+            if (c.type == "art") { var it = c.grid.items.FirstOrDefault(); if (it != null && Inv.Give(p.p.Bags(it.d), it.id, 1) > 0) return Res.Err("В рюкзаке нет места"); conts.Remove(c); if (it != null) Emit(new Ev { t = "pickup", who = p.id, id = it.id }); return Res.Ok(); }
             p.open = c; if (!c.opened) { c.opened = true; Emit(new Ev { t = "open", x = c.x, y = c.y, type = c.type }); } if (c.searched && c.note >= 0) GiveNote(p, c);
             return new Res { ok = true, open = true };
         }

@@ -80,7 +80,7 @@ namespace S20.Sim
             if (me.dead && c.t != "leave") return Res.Err("Вы мертвы"); if (s.raid != null && c.t != "resume" && c.t != "abandon" && c.t != "reset") return Res.Err("Сначала решите, что делать с прерванным рейдом");
             switch (c.t)
             {
-                case "action": if (c.a == "roll") room.StartRoll(me); else if (c.a == "reload") room.StartReload(me); else if (c.a == "slot") room.SelectSlot(me, c.slot); else if (c.a == "quick") room.UseQuick(me, c.i); return Res.Ok();
+                case "action": if (c.a == "roll") room.StartRoll(me); else if (c.a == "reload") room.StartReload(me); else if (c.a == "slot") room.SelectSlot(me, c.slot); else if (c.a == "quick") room.UseQuick(me, c.i); else if (c.a == "cancel") room.CancelUse(me); return Res.Ok();
                 case "interact": return room is RaidRoom rr ? rr.Interact(me) : new Res { ok = true, act = room.Nearest(me) };
                 case "close": me.open = null; return Res.Ok();
                 case "move":
