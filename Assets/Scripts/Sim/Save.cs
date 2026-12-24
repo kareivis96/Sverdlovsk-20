@@ -60,6 +60,13 @@ namespace S20.Sim
         }
 
         /* ---------- Чтение: незнакомые предметы пропускаются, остальное ложится как лежало ---------- */
+        /// <summary>Вещи, которых в игре больше нет, и их цена. За них из старой записи возвращаются деньги.</summary>
+        static readonly Dictionary<string, double> GONE = new Dictionary<string, double> { ["binoc_1"] = 2800 };
+        static double Refund(J j)
+        {
+            if (j?.arr != null) { double s = 0; foreach (var e in j.arr) s += Refund(e); return s; } if (j?.obj == null) return 0;
+            return (GONE.TryGetValue(j.S("id") ?? "", out double v) ? v * j.I("n", 1) : 0) + Refund(j["items"]);
+        }
         static Item ReadItem(J j)
         {
             string id = j?.S("id"); if (id == null || !Data.items.TryGetValue(id, out var d)) return null;
@@ -81,6 +88,7 @@ namespace S20.Sim
         {
             if (j?.obj == null || !j.Has("equip") || !j.Has("stash")) throw new FormatException("это не профиль игры");
             var p = new Profile { money = j.N("money"), energy = j.N("energy"), energyAt = Math.Min(j.N("energyAt"), U.Now()), bench = U.Clamp(j.I("bench", 1), 1, 5), raids = j.I("raids"), outs = j.I("outs"), deaths = j.I("deaths"), kills = j.I("kills"), earned = j.N("earned") };
+            p.money += Refund(j["stash"]) + Refund(j["pockets"]); foreach (var s in Profile.SLOTS) p.money += Refund(j["equip"][s]);
             ReadGrid(p.stash, j["stash"]); ReadGrid(p.pockets, j["pockets"]);
             foreach (var s in Profile.SLOTS) { var it = ReadItem(j["equip"][s]); if (it != null) { it.x = it.y = it.r = 0; it.fold = false; p.equip[s] = it; } }
             p.quick = new string[Profile.QUICK_MAX]; var q = j["quick"]; for (int i = 0; q?.arr != null && i < Math.Min(p.quick.Length, q.Count); i++) if (q[i].str != null && Data.items.ContainsKey(q[i].str)) p.quick[i] = q[i].str;

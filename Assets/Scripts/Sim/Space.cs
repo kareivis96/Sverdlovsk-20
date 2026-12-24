@@ -63,6 +63,13 @@ namespace S20.Sim
             for (int j = y0; j <= y1; j++) for (int i = x0; i <= x1; i++) { foreach (var c in cells[j * n + i]) { double t = c.Top; if (t > b && t <= feet + step && Overlap(x, y, r, c)) b = t; } foreach (var c in high[j * n + i]) { double t = c.Top; if (t > b && t <= feet + step && Overlap(x, y, r, c)) b = t; } }
             return b;
         }
+        /// <summary>Мешает ли что-нибудь столбу радиуса r между высотами lo и hi.</summary>
+        public bool Blocked(double x, double y, double r, double lo, double hi)
+        {
+            if (land.At(x, y) > lo) return true; int x0 = Ci(x - r), x1 = Ci(x + r), y0 = Ci(y - r), y1 = Ci(y + r);
+            for (int j = y0; j <= y1; j++) for (int i = x0; i <= x1; i++) { foreach (var c in cells[j * n + i]) if (c.Top > lo && c.Low < hi && Overlap(x, y, r, c)) return true; foreach (var c in high[j * n + i]) if (c.Top > lo && c.Low < hi && Overlap(x, y, r, c)) return true; }
+            return false;
+        }
         /// <summary>Высота потолка над точкой feet.</summary>
         public double Ceiling(double x, double y, double r, double feet)
         {

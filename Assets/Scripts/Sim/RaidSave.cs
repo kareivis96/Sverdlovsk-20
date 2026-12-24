@@ -17,9 +17,9 @@ namespace S20.Sim
 
         public string Snapshot(Player me)
         {
-            var w = new SaveFormat.W(); w.Open('{').Key("v").Num(SNAP).Key("seed").Num(map.seed).Key("map").Str(Print(map)).Key("t").Num(R(t)).Key("ids").Num(ids).Key("rng").Num(rng.State).Key("warned").Num(warned).Key("probeT").Num(R(probeT)).Key("hootT").Num(R(hootT)).Key("probe").Num(probe?.id ?? -1);
+            var cl = me.climb; var w = new SaveFormat.W(); w.Open('{').Key("v").Num(SNAP).Key("seed").Num(map.seed).Key("map").Str(Print(map)).Key("t").Num(R(t)).Key("ids").Num(ids).Key("rng").Num(rng.State).Key("warned").Num(warned).Key("probeT").Num(R(probeT)).Key("hootT").Num(R(hootT)).Key("probe").Num(probe?.id ?? -1);
             w.Key("profile").Raw(SaveFormat.ToJson(me.p));
-            w.Key("me").Open('{').Key("x").Num(R(me.x)).Key("y").Num(R(me.y)).Key("z").Num(R(me.z)).Key("yaw").Num(R(me.yaw)).Key("pitch").Num(R(me.pitch)).Key("crouch").Num(R(me.crouch)).Key("hp").Num(R(me.hp)).Key("stam").Num(R(me.stam)).Key("burn").Num(R(me.burn)).Key("infect").Num(R(me.infect)).Key("active").Str(me.active).Key("area").Str(me.area?.key).Key("value").Num(R(me.entryValue)).Key("enterT").Num(R(me.enterT));
+            w.Key("me").Open('{').Key("x").Num(R(cl?.x0 ?? me.x)).Key("y").Num(R(cl?.y0 ?? me.y)).Key("z").Num(R(cl?.z0 ?? me.z)).Key("yaw").Num(R(me.yaw)).Key("pitch").Num(R(me.pitch)).Key("crouch").Num(R(me.crouch)).Key("hp").Num(R(me.hp)).Key("stam").Num(R(me.stam)).Key("burn").Num(R(me.burn)).Key("infect").Num(R(me.infect)).Key("active").Str(me.active).Key("area").Str(me.area?.key).Key("value").Num(R(me.entryValue)).Key("enterT").Num(R(me.enterT));
             if (me.heal != null) w.Key("healT").Num(R(me.heal.t)).Key("healR").Num(R(me.heal.rate));
             w.Key("buffs").Open('['); foreach (var b in me.buffs) w.Open('{').Key("id").Str(b.id).Key("t").Num(R(b.t)).Close('}'); w.Close(']');
             w.Key("kills").Num(me.run.kills).Key("notes").Num(me.run.notes).Key("dealt").Num(R(me.run.dealt));

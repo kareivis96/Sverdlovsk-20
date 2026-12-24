@@ -59,11 +59,11 @@ namespace S20.Client
             m.SetIndexBufferParams(r.ic, r.ib == 2 ? IndexFormat.UInt16 : IndexFormat.UInt32); m.SetIndexBufferData(data, body + r.io, 0, r.ic * r.ib, F); m.SetSubMesh(0, new SubMeshDescriptor(0, r.ic), F);
             if (k.StartsWith("gun|")) Lens(k.Substring(4), m, r); var b = new Bounds(P(r, 0), Vector3.zero); for (int i = 1; i < r.vc; i++) b.Encapsulate(P(r, i)); b.Expand(0.1f); m.bounds = b; m.UploadMeshData(true); return cache[k] = m;
         }
-        /// <summary>Линза ЛЦУ у всего оружия красная: в файле моделей она окрашена в цвет уровня.</summary>
+        /// <summary>Линза ЛЦУ в файле моделей светится цветом уровня. Здесь она становится тёмным стеклом: огонька на чужом оружии быть не должно.</summary>
         void Lens(string gun, Mesh m, Rec r)
         {
             if (!(meta["guns"][gun]?["laser"] is J l) || l.arr == null) return; var at = new Vector3((float)l.arr[0].num, (float)l.arr[1].num, -(l.arr.Count > 2 ? (float)l.arr[2].num : 0)); var v = new byte[r.vc * 24]; Array.Copy(data, body + r.vo, v, 0, v.Length);
-            for (int i = 0; i < r.vc; i++) if (v[i * 24 + 22] > 0 && (P(r, i) - at).sqrMagnitude < 1.2f) { v[i * 24 + 16] = 255; v[i * 24 + 17] = 40; v[i * 24 + 18] = 26; } m.SetVertexBufferData(v, 0, 0, v.Length, 0, MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds);
+            for (int i = 0; i < r.vc; i++) if (v[i * 24 + 22] > 0 && (P(r, i) - at).sqrMagnitude < 1.2f) { v[i * 24 + 16] = 58; v[i * 24 + 17] = 16; v[i * 24 + 18] = 13; v[i * 24 + 22] = 0; } m.SetVertexBufferData(v, 0, 0, v.Length, 0, MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds);
         }
         Vector3 P(Rec r, int i) { int o = body + r.vo + i * 24; return new Vector3(BitConverter.ToSingle(data, o), BitConverter.ToSingle(data, o + 4), BitConverter.ToSingle(data, o + 8)); }
     }

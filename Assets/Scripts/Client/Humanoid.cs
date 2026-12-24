@@ -15,8 +15,8 @@ namespace S20.Client
     /// <summary>Точки оружия в сантиметрах модели.</summary>
     public sealed class GunMeta
     {
-        public Vector2 grip, fore, mag; public Vector3? muzzle, laser; public bool pistol, knife, optic;
-        public GunMeta(J j) { Vector3 V(string k) { var a = j[k].arr; return new Vector3((float)a[0].num, (float)a[1].num, a.Count > 2 ? (float)a[2].num : 0); } bool H(string k) => j.Has(k) && j[k]?.arr != null; grip = V("grip"); fore = H("fore") ? (Vector2)V("fore") : grip; mag = H("mag") ? (Vector2)V("mag") : grip; if (H("muzzle")) muzzle = V("muzzle"); if (H("laser")) laser = V("laser"); pistol = j.B("pistol"); knife = j.B("knife"); optic = j.B("optic"); }
+        public Vector2 grip, fore, mag; public Vector3? muzzle, laser; public bool pistol, knife;
+        public GunMeta(J j) { Vector3 V(string k) { var a = j[k].arr; return new Vector3((float)a[0].num, (float)a[1].num, a.Count > 2 ? (float)a[2].num : 0); } bool H(string k) => j.Has(k) && j[k]?.arr != null; grip = V("grip"); fore = H("fore") ? (Vector2)V("fore") : grip; mag = H("mag") ? (Vector2)V("mag") : grip; if (H("muzzle")) muzzle = V("muzzle"); if (H("laser")) laser = V("laser"); pistol = j.B("pistol"); knife = j.B("knife"); }
     }
 
     /// <summary>Общее у людей и зверей: корень, узлы скелета, прозрачность тени.</summary>
@@ -155,7 +155,7 @@ namespace S20.Client
             float breathe = Mathf.Sin(time * 1.8f) * .008f, kick = Mathf.Max(0, 1 - s.fireT / .09f), hurt = Mathf.Max(0, 1 - s.hurtT / .22f); bool hasGun = meta != null && !meta.knife; float lean = (s.hunch + pCrouch * .95f) * .75f + cr * .22f + pSprint * .36f + pRun * (1 - pSprint) * .12f + w * .05f;
             upper.rot = new Vector3(Mathf.Sin(f * TAU) * .035f * go, c * Lerp(hasGun ? .045f : .12f, hasGun && !meta.pistol ? .2f : .3f, pSprint), Lerp(-lean - .03f + hurt * .12f, -.95f, tuck)); upper.pos.y = breathe; pelvis.rot.z = -lean * .3f * (1 - tuck);
             head.rot = new Vector3(s.headTilt, -upper.rot.y * .8f - s.look * .7f, Lerp(lean * .8f, -.65f, tuck));
-            if (hasGun && meta.optic) PoseOptic(c); else if (hasGun) PoseGun(s, kick, c, f); else PoseHands(s, c);
+            if (hasGun) PoseGun(s, kick, c, f); else PoseHands(s, c);
             if (rolling) Somersault(s.roll, tuck); else { tilt.rot = new Vector3(bank + s.lean * .5f, 0, 0); tilt.pos *= 1 - fast; }
             pack.pos.x = -.15f + backOff; Flush();
         }
@@ -182,12 +182,6 @@ namespace S20.Client
             var T = To(meta.grip); Arm(1, new Vector3(T.x - .02f, T.y + .03f, T.z + .01f), -.9f, .5f, -.45f);
             if (rl > .3f && !ps) { float a = rt < .5f ? rt * 2 : 2 - rt * 2; T = To(meta.mag); Arm(0, new Vector3(Lerp(T.x, .05f, a * .8f), Lerp(T.y + .05f, .02f, a), Lerp(T.z - .02f, -.16f, a)), -.9f, .5f, -.3f); return; }
             T = To(meta.fore); var h = new Vector3(T.x - .01f, T.y - (ps ? 0 : .01f), T.z - .03f); if (ps) { h = Vector3.Lerp(h, L, low); h = Vector3.Lerp(h, new Vector3(.32f, .06f, -.14f), tk); } Arm(0, h, -.9f, .5f, -.3f);
-        }
-        /// <summary>Бинокль у глаз, на бегу и в кувырке прижат к груди.</summary>
-        void PoseOptic(float c)
-        {
-            float low = Mathf.Max(pSprint, pTuck), u = upper.rot.z, ex = .235f, ey = .7f; gun.pos = Vector3.Lerp(new Vector3(ex - Mathf.Sin(head.rot.z) * .1f, ey, 0), new Vector3(.2f, .2f + c * .02f, 0), low); gun.rot = new Vector3(0, -upper.rot.y * (1 - low), Lerp(-u, -.9f, low));
-            for (int i = 0; i < 2; i++) { float z = i == 1 ? 1 : -1; Arm(i, gun.pos + new Vector3(.02f, -.045f, z * .1f), -.8f, .7f, -.3f); }
         }
         void PoseHands(in Pose s, float c)
         {

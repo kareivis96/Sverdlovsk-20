@@ -15,7 +15,7 @@ createServer(async (q, r) => {
       const parts = []; for await (const c of q) parts.push(c); const file = join(out, name); await mkdir(dirname(file), { recursive: true }); await writeFile(file, Buffer.concat(parts)); r.writeHead(200).end('ok'); return;
     }
     if (u.pathname === '/export') { r.writeHead(200, { 'content-type': types['.html'], 'cache-control': 'no-store' }); r.end('<!doctype html><meta charset="utf-8"><title>Выгрузка</title><pre id="log"></pre><script type="module" src="/export-page.mjs"></script>'); return; }
-    if (u.pathname === '/export-page.mjs' || u.pathname === '/unity-models.mjs') { r.writeHead(200, { 'content-type': types['.mjs'], 'cache-control': 'no-store' }); r.end(await readFile(join(here, u.pathname.slice(1)))); return; }
+    if (u.pathname === '/export-page.mjs') { r.writeHead(200, { 'content-type': types['.mjs'], 'cache-control': 'no-store' }); r.end(await readFile(join(here, u.pathname.slice(1)))); return; }
     const p = normalize(decodeURIComponent(u.pathname)).replace(/^([/\\]|\.\.)+/, ''), f = await readFile(join(root, p)); r.writeHead(200, { 'content-type': types[extname(p)] || 'application/octet-stream', 'cache-control': 'no-store' }); r.end(f);
   } catch { r.writeHead(404); r.end('404'); }
 }).listen(port, '127.0.0.1', () => console.log(`Выгрузка: http://localhost:${port}/export`));

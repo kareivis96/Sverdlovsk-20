@@ -72,16 +72,16 @@ namespace S20.Client
             VisualElement right; var c = me.open;
             if (bar) right = Div("col last", Div("row", H("Схрон", "h3"), T(Many(p.stash.items.Count, "предмет", "предмета", "предметов"), "small"), Btn("Разложить", SortStash, "sm end")), Scroll("stash", 800, grids.Grid("stash", p.stash)));
             else if (c != null) { bool hid = c.grid.items.Any(o => o.hid); right = Div("col last", Div("row", H(c.name, "h3"), T(hid ? "осматриваете…" : c.grid.items.Count > 0 ? "" : "пусто", "small")), Scroll("loot", 700, grids.Grid("loot", c.grid)), Div("row", Btn("Забрать всё", TakeAll, "red", c.grid.items.Any(o => !o.hid)), T("", "gap"), Key(In.Name(Bind.TakeAll)))); }
-            else { right = Div("ground", Glyph("bag"), T("Перетащите сюда, чтобы бросить на землю")); grids.Ground(right); }
+            else { right = Div("ground", Glyph("bag"), T("Чтобы бросить на землю, перетащите сюда или за край окна")); grids.Ground(right); }
             return Frame(bar ? "Схрон и снаряжение" : c != null ? "Обыск" : "Снаряжение", Div("cols", gear, Bags(), right), Key("Ctrl"), T("+ клик: переложить"), Key(In.Name(Bind.Rotate)), T("повернуть"), bar ? Purse() : null);
         }
         public static string Many(int n, string a, string b, string c) { int q = n % 100, k = n % 10; return n + " " + (q > 10 && q < 20 ? c : k == 1 ? a : k > 1 && k < 5 ? b : c); }
         public void SortStash() { var ord = Data.cats.Keys.ToList(); app.Do(new Cmd { t = "sort", order = P.stash.items.OrderBy(o => ord.IndexOf(o.d.cat)).ThenByDescending(o => o.W * o.H).ThenBy(o => o.id, StringComparer.Ordinal).Select(o => o.uid).ToList() }); app.sfx.Ui("move"); }
         public void TakeAll()
         {
-            var c = app.Me.open; if (c == null) return; string full = null; var to = app.Me.p.equip["pack"] != null ? new[] { "pack", "pockets" } : new[] { "pockets" };
-            foreach (var it in c.grid.items.Where(o => !o.hid).OrderByDescending(S20.Sim.Inv.Value).ToList()) foreach (var t in to) { var r = app.Do(new Cmd { t = "move", from = new Loc { c = "loot", uid = it.uid }, to = new Loc { c = t } }, true); if (r.ok) break; full = r.msg; }
-            if (full != null && c.grid.items.Any(o => !o.hid)) app.Say("Остальное не помещается"); Draw();
+            var c = app.Me.open; if (c == null) return;
+            foreach (var it in c.grid.items.Where(o => !o.hid).OrderByDescending(S20.Sim.Inv.Value).ToList()) app.Do(new Cmd { t = "move", from = new Loc { c = "loot", uid = it.uid }, to = new Loc { c = "bags" } }, true);
+            if (c.grid.items.Any(o => !o.hid)) app.Say("Остальное не помещается"); Draw();
         }
 
         /* ---------- Карта ---------- */

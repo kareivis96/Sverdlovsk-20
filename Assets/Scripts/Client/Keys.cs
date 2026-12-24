@@ -31,7 +31,7 @@ namespace S20.Client
         /// <summary>Порядок и подписи в разделе «Управление».</summary>
         public static readonly (string title, (Bind b, string name)[] list)[] GROUPS =
         {
-            ("Движение", new[] { (Bind.Forward, "Вперёд"), (Bind.Back, "Назад"), (Bind.Left, "Влево"), (Bind.Right, "Вправо"), (Bind.Sprint, "Спринт"), (Bind.Jump, "Прыжок"), (Bind.Crouch, "Присесть"), (Bind.Roll, "Рывок"), (Bind.LeanL, "Выглянуть влево"), (Bind.LeanR, "Выглянуть вправо") }),
+            ("Движение", new[] { (Bind.Forward, "Вперёд"), (Bind.Back, "Назад"), (Bind.Left, "Влево"), (Bind.Right, "Вправо"), (Bind.Sprint, "Спринт"), (Bind.Jump, "Прыжок, перелезть"), (Bind.Crouch, "Присесть"), (Bind.Roll, "Рывок"), (Bind.LeanL, "Выглянуть влево"), (Bind.LeanR, "Выглянуть вправо") }),
             ("Оружие", new[] { (Bind.Fire, "Огонь"), (Bind.Aim, "Целиться"), (Bind.Reload, "Перезарядка"), (Bind.Gun1, "Оружие 1"), (Bind.Gun2, "Оружие 2"), (Bind.Knife, "Нож"), (Bind.Next, "Следующее оружие"), (Bind.Prev, "Предыдущее оружие"), (Bind.Torch, "Фонарь") }),
             ("Быстрые слоты", new[] { (Bind.Quick1, "Слот 1"), (Bind.Quick2, "Слот 2"), (Bind.Quick3, "Слот 3"), (Bind.Quick4, "Слот 4"), (Bind.Quick5, "Слот 5"), (Bind.Quick6, "Слот 6") }),
             ("Вещи и окна", new[] { (Bind.Use, "Обыскать, взять, говорить, выйти"), (Bind.TakeAll, "Забрать всё при обыске"), (Bind.Rotate, "Повернуть вещь в сетке"), (Bind.Inv, "Вещи"), (Bind.Map, "Карта"), (Bind.Skills, "Ремесло"), (Bind.Journal, "Журнал"), (Bind.Pause, "Пауза") }),

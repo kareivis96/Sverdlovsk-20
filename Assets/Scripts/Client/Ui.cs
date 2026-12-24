@@ -70,7 +70,6 @@ namespace S20.Client
                 case "knife": A("Урон", Num(d.dmg), d.dmg, 1); A("Скорость бега", Sg(d.move), d.move, 1); break;
                 case "ammo": A("Пробитие брони", Pc(d.pen)); A("Урон", Sg(d.dmgMul - 1)); break;
                 case "med": A("Лечит", $"{Num(d.heal)} за {Num(d.dur)} с"); A("Применение, с", Num(d.use)); break;
-                case "optic": A("Обзор", "как со снайперкой"); A("Камера дальше на", "20%"); break;
                 case "food": foreach (var t in BuffText(d.buff)) A(t, ""); A("Действует", Clock(d.dur)); break;
             }
             return o;
