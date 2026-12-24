@@ -1,0 +1,261 @@
+// Проверочный прогон без человека: Sverdlovsk-20.exe -bot <сценарий> -out <папка> [-seed N] [-weather night]
+// Ведёт игрока теми же командами, что и клавиатура, сохраняет снимки экрана и журнал.
+// Сценарии: look (области), zoo (враги, аномалии, артефакты), play, ui, exit, menu, keys, bar (окна бара), deal (торговля, верстак, наряды), settings, save, optic.
+// Прерванный рейд проверяют три запуска подряд: cut обрывает игру посреди рейда, back возвращается и закрывает игру, drop возвращается и отказывается.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using S20.Sim;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace S20.Client
+{
+    public sealed class Bot
+    {
+        readonly Game g; readonly string outDir, mode; readonly List<(double t, Action a)> plan = new List<(double, Action)>();
+        double t, turn; int shot, fpsN, errors; float fpsT, worst; bool started; public int? seed; public string weather; int fpsCap; public bool freeze; bool god; public bool human => mode == "keys" || mode == "settings"; public bool wantsMenu => mode == "menu" || mode == "settings" || mode == "back" || mode == "drop"; public bool wantsBar => mode == "bar" || mode == "deal" || mode == "save";
+        Player Me => g.Me; RaidRoom Room => g.Raid; PlayerInput I => g.Me.input; public IStore Store() => mode == "cut" || mode == "back" || mode == "drop" ? CutStore() : mode == "save" ? (IStore)new FileStore(Path.Combine(outDir, "save")) : new MemoryStore();
+        string CutDir => Path.Combine(outDir, "..", "cut-save"); IStore CutStore() { if (mode == "cut" && Directory.Exists(CutDir)) Directory.Delete(CutDir, true); return new FileStore(CutDir); }
+        /// <summary>Возвращает частоту кадров прогона после смены настроек.</summary>
+        public void Pace() { if (fpsCap > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = fpsCap; } }
+
+        Bot(Game g, string mode, string dir)
+        {
+            this.g = g; this.mode = mode; outDir = dir; Directory.CreateDirectory(dir); File.Delete(Path.Combine(dir, mode + ".log"));
+            Application.logMessageReceived += (m, s, k) => { if (k == LogType.Exception || k == LogType.Error || k == LogType.Assert) { if (++errors <= 3) Log("ОШИБКА " + m + "\n" + s); if (errors == 3) Application.Quit(); } };
+        }
+        public static Bot FromArgs(Game g)
+        {
+            var a = Environment.GetCommandLineArgs(); string V(string k) { int i = Array.IndexOf(a, k); return i >= 0 && i + 1 < a.Length ? a[i + 1] : null; } var m = V("-bot"); if (m == null) return null;
+            var b = new Bot(g, m, V("-out") ?? "."); if (V("-seed") != null) b.seed = int.Parse(V("-seed")); b.weather = V("-weather"); if (V("-fps") != null) b.fpsCap = int.Parse(V("-fps")); b.Script(); return b;
+        }
+        void At(double t, Action a) => plan.Add((t, a));
+        void Shot(string name) => ScreenCapture.CaptureScreenshot(Path.Combine(outDir, $"{mode}-{++shot:00}-{name}.png"));
+        void Log(string s) => File.AppendAllText(Path.Combine(outDir, mode + ".log"), $"{t:0.00} {s}\n");
+        void Check(string what, bool ok) => Log((ok ? "верно   " : "НЕВЕРНО ") + what);
+        void End() { Log($"кадров в секунду {fpsN / Mathf.Max(.01f, fpsT):0}, самый долгий кадр {worst * 1000:0.0} мс, звуков {g.sfx.played}"); g.set.Forget(); Application.Quit(); }
+        /// <summary>Переносит игрока. Только для снимков и проверки окон: в сценарии play бот ходит сам.</summary>
+        void Teleport(double x, double y, double face) { int c = Room.space.NearestFree(x, y, 12); if (c >= 0) { var p = Room.space.CellPt(c); Put(p); } turn = g.yaw = face; }
+        void Put(Pt p) { Me.x = Me.px = p.x; Me.y = Me.py = p.y; }
+        void Stop() { I.mx = I.my = 0; I.sprint = I.fire = I.aim = false; }
+
+        void Script() { if (mode == "cut") Cut(); else if (mode == "back") Return(); else if (mode == "drop") Refuse(); else if (mode == "zoo") Zoo(); else if (mode == "bar") Bar(); else if (mode == "deal") Deal(); else if (mode == "settings") Options(); else if (mode == "save") Save(); else if (mode == "optic") Optic(); else if (mode == "look") Look(); else if (mode == "ui") Windows(); else if (mode == "exit") Exit(); else if (mode == "menu") Menus(); else if (human) Keyboard(); }
+
+        /* ---------- Виды всех областей ---------- */
+        void Look()
+        {
+            god = true; double at = 1.5; At(at, () => Shot("start")); foreach (var key in new[] { "village", "industrial", "military", "lab" })
+            {
+                var k = key; Area A() => Room.map.areas.Find(a => a.key == k); at += .3; At(at, () => { Room.npcs.Clear(); var a = A(); Teleport(a.x, a.y, .6); }); at += 1.2; At(at, () => Shot(k)); At(at + .1, () => turn += 2.1); at += .9; At(at, () => Shot(k + "2"));
+                At(at + .1, () => { var a = A(); var b = Room.map.buildings.Where(q => U.Dist(q.x, q.y, a.x, a.y) < a.r).OrderByDescending(q => q.w * q.d).First(); Teleport(b.x + 1.5, b.y + 1.5, b.rot + 2.4); }); at += 1.2; At(at, () => Shot(k + "-in")); At(at + .1, () => { var a = A(); var s = a.spots[a.spots.Count / 2]; Teleport(s.x, s.y, 4); }); at += 1.1; At(at, () => Shot(k + "3"));
+            }
+            At(at + .2, () => g.OpenUi("map")); At(at + .8, () => { Shot("map"); }); At(at + 1.1, g.CloseUi); At(at + 1.3, () => { var x = Room.exits.Find(e => e.rule == null); Teleport(x.x + 3, x.y + 3, 3.9); }); At(at + 2.3, () => Shot("window-closed")); At(at + 2.4, () => { var x = Room.exits.Find(e => e.rule == "nopack"); Teleport(x.x + 3, x.y + 3, 3.9); }); At(at + 3.4, () => Shot("window-open")); At(at + 4, End);
+        }
+        /* ---------- Враги, звери, аномалии, артефакты ---------- */
+        void Zoo()
+        {
+            god = true; double at = 1; Pt C = null; At(.5, () => { Room.npcs.Clear(); var a = Room.map.areas.Find(q => !q.infected && q.key != "lab"); var road = Room.map.roads.SelectMany(r => r.pts).Where(p => p.x > 40 && p.y > 40 && p.x < Room.map.size - 40 && p.y < Room.map.size - 40 && Room.map.areas.All(q => U.Dist(q, p) > q.r + 8)).First(); Teleport(road.x, road.y, -Math.PI / 2); C = new Pt(Me.x, Me.y); });
+            for (int i = 0; i < 20; i += 5) { int k = i; At(at - .15, () => { foreach (var n in Room.npcs) { n.x = n.px = -900; n.y = n.py = -900; } }); At(at, () => { var keys = Data.enemies.Keys.ToList(); freeze = false; Room.npcs.Clear(); for (int j = 0; j < 5 && k + j < keys.Count; j++) { var n = Ai.Make(Room, new Spawn { type = keys[k + j], x = C.x - 6 + j * 3, y = C.y - 5.5 - (j % 2) * 1.2, roam = 1 }); n.yaw = n.face = n.pface = Math.PI / 2 + (j - 2) * .25; n.cloak = 1; Room.npcs.Add(n); } Log("враги: " + string.Join(", ", keys.Skip(k).Take(5))); freeze = true; }); At(at + 1.35, () => Shot("npc" + k / 5)); at += 1.7; }
+            foreach (var kind in new[] { "steam", "volt", "plumb", "groove" }) { var k = kind; At(at, () => { freeze = false; Room.npcs.Clear(); var a = Room.anoms.Find(q => q.kind == k); if (a == null) { Log("нет аномалии " + k); return; } Teleport(a.x + a.r + 2.4, a.y + 1, Math.Atan2(-1, -a.r - 2.4)); }); At(at + 1.3, () => Shot("anom-" + k)); at += 1.6; }
+            At(at, () => { var c = Room.conts.Find(q => q.type == "art"); if (c != null) Teleport(c.x + 2.5, c.y + 1, Math.Atan2(-1, -2.5)); }); At(at + 1.3, () => Shot("artifact")); At(at + 1.6, () => { var c = Room.conts.Find(q => q.type == "art"); if (c == null) return; int n = Me.p.Bags().Sum(b => b.items.Count(o => o.d.cat == "artifact")); Put(new Pt(c.x + .8, c.y)); g.Interact(); Check("артефакт поднят", Me.p.Bags().Sum(b => b.items.Count(o => o.d.cat == "artifact")) == n + 1); });
+            At(at + 2, () => { Room.t = 262; var h = Room.map.roads[0].pts[1]; }); At(at + 3, () => { if (Room.probe != null) { Teleport(Room.probe.x + 4, Room.probe.y + 1, Math.Atan2(-1, -4)); } else Log("зонд ещё не сброшен"); }); At(at + 4.2, () => Shot("probe")); At(at + 4.6, End);
+        }
+        /* ---------- Бинокль ---------- */
+        void Optic()
+        {
+            god = true; float h = 0; At(.6, () => { Room.npcs.Clear(); var a = Room.map.areas.Find(q => q.key == "industrial"); Teleport(a.x + a.r * .7, a.y, Math.PI); }); At(2, () => { h = g.view.cam.transform.position.y; Shot("eyes"); Me.p.equip["w2"] = new Item("binoc_1"); g.Act("slot", "w2"); }); At(4, () => { float q = g.view.cam.transform.position.y; Check($"с биноклем камера выше: {h:0.0} и {q:0.0} м", q > h * 1.15f && Me.active == "w2"); Shot("binoc"); I.fire = true; });
+            int ev = 0; At(4.6, () => { ev = Room.bullets.Count; I.fire = false; Check("бинокль не стреляет", ev == 0); I.my = 1; I.sprint = true; }); At(5.4, () => Shot("binoc-run")); At(5.6, () => { Stop(); g.Act("slot", "w1"); }); At(7.4, () => Check("с автоматом обзор прежний", Math.Abs(g.view.cam.transform.position.y - h) < 1)); At(7.8, End);
+        }
+        /* ---------- Управление: нажатия идут через тот же разбор клавиш, что и у человека ---------- */
+        void Keyboard()
+        {
+            var K = In.fake = new HashSet<KeyCode>(); double x = 0, y = 0, v = 0, y0 = 0; int mag = 0; void Tap(double at, KeyCode k) { At(at, () => K.Add(k)); At(at + .1, () => K.Remove(k)); }
+            double Along(double a) => (Me.x - x) * Math.Cos(a) + (Me.y - y) * Math.Sin(a); void Mark() { x = Me.x; y = Me.y; } string Hand() => Me.active;
+            At(.8, () => { Room.npcs.Clear(); var h = Room.map.hub; Teleport(h.x + 3, h.y + 3, 0); Mark(); });
+            At(1, () => K.Add(KeyCode.W)); At(1.8, () => { v = U.Hypot(Me.vx, Me.vy); Check($"W: вперёд на {Along(g.yaw):0.0} м, скорость {v:0.0}", Along(g.yaw) > 1.5); });
+            At(1.9, () => K.Add(KeyCode.LeftShift)); At(2.7, () => { double q = U.Hypot(Me.vx, Me.vy); Check($"Shift: спринт, скорость {q:0.0}, силы {Me.stam:0}", Me.sprint && q > v * 1.3 && Me.stam < 100); }); At(2.8, () => K.Remove(KeyCode.LeftShift));
+            Tap(3, KeyCode.Space); At(3.2, () => { Check("пробел: кувырок", Me.roll != null); Shot("roll"); }); At(3.9, () => { K.Remove(KeyCode.W); }); At(4.4, () => { Mark(); K.Add(KeyCode.D); }); At(5, () => { Check($"D: вправо на {Along(g.yaw + Math.PI / 2):0.0} м", Along(g.yaw + Math.PI / 2) > .8); K.Remove(KeyCode.D); });
+            At(5.2, () => { y0 = g.yaw; In.fakeTurn = 10; }); At(5.4, () => Check($"мышь вправо: поворот на {U.AngDiff(y0, g.yaw):0.00}", U.AngDiff(y0, g.yaw) > .3)); At(5.5, () => { mag = Me.p.equip["w1"].mag; K.Add(KeyCode.Mouse0); }); At(6, () => { K.Remove(KeyCode.Mouse0); Check($"ЛКМ: из магазина ушло {mag - Me.p.equip["w1"].mag}", Me.p.equip["w1"].mag < mag - 2); }); At(6.3, () => { mag = Me.p.equip["w1"].mag; }); At(6.5, () => Check("отпущенная кнопка прекращает огонь", Me.p.equip["w1"].mag == mag));
+            At(6.55, () => K.Add(KeyCode.Mouse0)); At(6.6, () => K.Remove(KeyCode.Mouse0)); At(6.9, () => Check($"короткий щелчок: выстрелов {mag - Me.p.equip["w1"].mag}", Me.p.equip["w1"].mag < mag)); Tap(7, KeyCode.R); At(7.2, () => Check("R: перезарядка", Me.reload != null)); At(10.4, () => Check($"магазин полон: {Me.p.equip["w1"].mag}", Me.reload == null && Me.p.equip["w1"].mag == 35));
+            Tap(10.5, KeyCode.Alpha2); At(11, () => Check("2: второе оружие", Hand() == "w2")); Tap(11.1, KeyCode.Alpha3); At(11.6, () => Check("3: нож", Hand() == "knife")); At(11.7, () => In.fakeWheel = -1); At(12.2, () => Check("колесо: следующее оружие", Hand() == "w1")); At(12.3, () => Me.hp = 40); Tap(12.4, KeyCode.Alpha4); At(12.7, () => Check("4: бинт применяется", Me.use != null || Me.heal != null));
+            Tap(12.8, KeyCode.Tab); At(13.1, () => Check("Tab: вещи", g.screens.name == "inv")); Tap(13.2, KeyCode.M); At(13.5, () => Check("M: карта", g.screens.name == "map")); Tap(13.6, KeyCode.M); At(13.9, () => Check("M ещё раз: закрыта", g.screens.name == null)); Tap(14, KeyCode.Escape); At(14.3, () => Check("Esc: пауза", g.screens.name == "pause")); Tap(14.4, KeyCode.Escape); At(14.7, () => Check("Esc ещё раз: игра", g.screens.name == null));
+            Cont box = null; At(14.8, () => { box = Room.conts.First(c => c.grid.items.Count > 0 && c.type != "art" && Room.map.areas.All(q => !q.infected || U.Dist(q, c) > q.r + 5)); Put(new Pt(box.x + .9, box.y + .9)); }); Tap(15.2, KeyCode.E); At(15.6, () => Check("E: обыск", Me.open != null && g.screens.name == "inv")); Tap(19, KeyCode.F); At(19.3, () => { var left = Me.open?.grid.items ?? new List<Item>(); Check($"F: забрать всё, осталось {left.Count}: " + string.Join(", ", left.Select(o => $"{o.d.name} {o.d.w}×{o.d.h}{(o.hid ? " не осмотрено" : "")}")), Me.open != null && left.All(o => !o.hid && !Me.p.Bags().Any(b => b.HasSpot(o)))); }); Tap(19.4, KeyCode.E); At(19.7, () => Check("E: закрыть", g.screens.name == null && Me.open == null)); At(20, End);
+        }
+        void Menus()
+        {
+            double q = 0; At(2, () => Shot("menu")); At(2.4, () => g.Play()); At(2.45, () => Shot("loading")); At(6, () => { Check("«Начать» открывает бар", g.InBar && !g.inMenu && !g.busy); Shot("bar"); }); At(6.3, g.ToRaid); At(6.35, () => Shot("loading2")); At(14, () => { Check("из бара начался рейд", Room != null && !g.busy); Shot("hello"); });
+            At(14.5, () => g.screens.Open("pause")); At(14.9, () => q = Room.t); At(15.3, () => Shot("pause")); At(15.6, () => Check($"на паузе время стоит ({q:0.00} и {Room.t:0.00})", Math.Abs(q - Room.t) < 1e-9)); At(15.7, g.CloseUi); At(16.2, () => Check("после паузы время идёт", Room.t > q));
+            At(16.4, () => g.screens.Open("pause", "leave")); At(16.8, () => Shot("leave")); At(17, g.ToBar); At(20, () => { Check("после ухода из рейда снаряжение пропало, игрок в баре", g.InBar && Me.p.equip["armor"] == null && Me.p.equip["w1"] == null); }); At(20.2, g.ToMenu); At(21.2, () => { Check("возврат в главное меню", g.inMenu && g.screens.name == "menu"); Shot("menu2"); }); At(21.6, End);
+        }
+
+        /* ---------- Окна: настоящие события указателя ---------- */
+        VisualElement Root => g.screens.root; Vector2 spot;
+        void Send(EventType k, Vector2 p, int button = 0, int clicks = 1, EventModifiers m = EventModifiers.None)
+        {
+            var e = new Event { type = k, mousePosition = p, button = button, clickCount = clicks, modifiers = m }; var target = Root.panel.Pick(p) ?? Root;
+            if (k == EventType.MouseDown) { using var v = PointerDownEvent.GetPooled(e); v.target = target; target.SendEvent(v); }
+            else if (k == EventType.MouseUp) { using var v = PointerUpEvent.GetPooled(e); v.target = target; target.SendEvent(v); }
+            else { using var v = PointerMoveEvent.GetPooled(e); v.target = target; target.SendEvent(v); }
+        }
+        Vector2 Of(string id) { var f = Root.Query<VisualElement>(className: "it").ToList().Find(e => e.userData is Grids.Ref r && r.it.id == id); return f != null ? f.worldBound.center : Vector2.zero; }
+        Vector2 El(string cls, int n = 0) { var l = Root.Query<VisualElement>(className: cls).ToList(); return n < l.Count ? l[n].worldBound.center : Vector2.zero; }
+        Item Pm() => Me.p.Bags().SelectMany(q => q.items).First(o => o.id == "pm_1");
+        void Windows()
+        {
+            Profile p = null; Cont box = null; At(0, () => { p = Me.p; Room.npcs.Clear(); });
+            At(.5, () =>
+            {
+                box = Room.conts.OrderByDescending(c => c.grid.w * c.grid.h).First(); Put(new Pt(box.x + .9, box.y + .9)); turn = g.yaw = Math.Atan2(-1, -1); box.grid.items.Clear(); Inv.Give(box.grid, "aks74u_1"); Inv.Give(box.grid, "med_1", 2); Inv.Give(box.grid, "stew"); foreach (var o in box.grid.items) o.hid = true; box.searched = false;
+            });
+            At(1.2, () => Shot("prompt")); At(1.4, g.Interact); At(1.7, () => { Check("окно обыска открылось", g.screens.name == "inv" && Me.open == box); Shot("search"); });
+            At(3.6, () => { Check("всё осмотрено", box.grid.items.All(o => !o.hid)); Send(EventType.MouseMove, Of("aks74u_1")); }); At(3.9, () => Shot("card"));
+            At(4.1, () => Send(EventType.MouseDown, Of("aks74u_1"), 0, 1, EventModifiers.Control)); At(4.3, () => { Send(EventType.MouseUp, Of("aks74u_1")); Check("Ctrl и щелчок переложили АКС в рюкзак", p.equip["pack"].grid.items.Any(o => o.id == "aks74u_1")); });
+            // Перетаскивание из рюкзака в слот второго оружия
+            At(4.5, () => Send(EventType.MouseDown, Of("aks74u_1"))); At(4.6, () => Send(EventType.MouseMove, Of("aks74u_1") + new Vector2(20, 5))); At(4.7, () => Send(EventType.MouseMove, El("eq", 1))); At(4.9, () => Shot("drag")); At(5.1, () => Send(EventType.MouseUp, El("eq", 1)));
+            At(5.3, () => Check("АКС встал во второй слот, ПМ ушёл в сумки", p.equip["w2"]?.id == "aks74u_1" && p.Bags().Any(b => b.items.Any(o => o.id == "pm_1"))));
+            At(5.4, () => { int med = Inv.Count(p.Bags(), o => o.id == "med_1"); g.screens.TakeAll(); Check("«Забрать всё» забрало аптечки и тушёнку", Inv.Count(p.Bags(), o => o.id == "med_1") == med + 2 && box.grid.items.Count == 0); Check("аптечки легли в начатую стопку", p.Bags().Sum(b => b.items.Count(o => o.id == "med_1")) == 1); });
+            At(5.6, () => Send(EventType.MouseDown, Of("stew"), 1)); At(5.62, () => box.stamp++); At(5.9, () => { Check("меню правой кнопки открыто и пережило обновление окна", Root.Q(className: "menu") != null); Shot("menu"); }); At(6, () => { Send(EventType.MouseDown, El("plate")); Check("меню закрылось щелчком мимо", Root.Q(className: "menu") == null); });
+            // Поворот и укладка на новое место
+            At(6.1, () => Send(EventType.MouseDown, Of("pm_1"))); At(6.2, () => Send(EventType.MouseMove, Of("pm_1") + new Vector2(12, 12)));
+            At(6.3, () =>
+            {
+                g.screens.grids.Rotate(); var gr = p.equip["pack"].grid; var b = Root.Query<VisualElement>(className: "grid").ToList()[1].worldBound; var pm = Pm(); int r = pm.r == 0 ? 1 : 0, w = r == 0 ? pm.d.w : pm.d.h, h = r == 0 ? pm.d.h : pm.d.w;
+                for (int y = 0; y < gr.h; y++) for (int x = 0; x < gr.w; x++) if (gr.Fits(pm, x, y, r)) spot = b.position + new Vector2((x + w / 2f) * Grids.C, (y + h / 2f) * Grids.C); Send(EventType.MouseMove, spot);
+            });
+            At(6.5, () => Shot("rotate")); At(6.6, () => { int r0 = Pm().r; Send(EventType.MouseUp, spot); Check("ПМ повёрнут и уложен", Pm().r != r0); });
+            At(6.8, () => { g.CloseUi(); g.OpenUi("map"); }); At(7.2, () => Shot("map")); At(7.4, () => { g.CloseUi(); g.OpenUi("inv"); });
+            // Сброс рюкзака и обыск сброшенного
+            At(7.7, () => Send(EventType.MouseDown, Of("pack_1"))); At(7.8, () => Send(EventType.MouseMove, Of("pack_1") + new Vector2(14, 0))); At(7.9, () => Send(EventType.MouseMove, El("ground"))); At(8, () => { Send(EventType.MouseUp, El("ground")); Check("рюкзак сброшен на землю", p.equip["pack"] == null && Room.conts.Any(c => c.type == "packdrop")); });
+            At(8.3, () => Shot("nopack")); At(8.5, g.CloseUi); At(9.2, () => Shot("dropped")); At(9.4, g.Interact); At(9.9, () => { Check("сброшенный рюкзак можно открыть", Me.open?.type == "packdrop"); Shot("packdrop"); });
+            // Обмен: вещь 2 на 2 против четырёх мелких
+            Item a = null; At(10.1, () => { g.CloseUi(); p.equip["pack"] = new Item("pack_3"); var gr = p.equip["pack"].grid; a = new Item(Data.itemList.Find(d => d.w == 2 && d.h == 2 && d.stack == 1 && d.cat != "pack").id); gr.Place(a, 0, 0); var small = Data.itemList.Where(d => d.w == 1 && d.h == 1).Take(4).ToList(); for (int i = 0; i < 4; i++) gr.Place(new Item(small[i].id), 3 + i % 2, 1 + i / 2); Log("обмен: " + a.d.name + " на " + string.Join(", ", small.Select(d => d.name))); g.OpenUi("inv"); });
+            At(10.4, () => { spot = Of(a.id); Send(EventType.MouseDown, spot); }); At(10.5, () => Send(EventType.MouseMove, spot + new Vector2(20, 5))); At(10.6, () => { spot = Root.Query<VisualElement>(className: "grid").ToList()[1].worldBound.position + new Vector2(4 * Grids.C, 2 * Grids.C); Send(EventType.MouseMove, spot); }); At(10.9, () => { Check("рамка обмена зелёная", Root.Q(className: "foot")?.ClassListContains("ok") == true); Shot("swap"); }); At(11.1, () => { Send(EventType.MouseUp, spot); var gr = p.equip["pack"].grid; Check("вещь 2 на 2 поменялась местами с четырьмя мелкими", a.x == 3 && a.y == 1 && gr.items.Count(o => o != a && o.x < 2 && o.y < 2) == 4); }); At(11.4, () => Shot("swapped")); At(11.8, End);
+        }
+
+        /* ---------- Бар: места и окна ---------- */
+        Act Place(string kind, string id = null, int i = 0) => g.Room.map.act.Find(a => a.kind == kind && (id == null || a.id == id) && a.i == i);
+        void Stand(Act a) { var s = g.Room.map.start; double k = Math.Atan2(s.y - a.y, s.x - a.x); int c = g.Room.space.NearestFree(a.x + Math.Cos(k) * .3, a.y + Math.Sin(k) * .3, 6); if (c >= 0) Put(g.Room.space.CellPt(c)); turn = g.yaw = Math.Atan2(a.y - Me.y, a.x - Me.x); if (a.npc != null) turn = g.yaw = Math.Atan2(a.npc.y - Me.y, a.npc.x - Me.x); }
+        void Bar()
+        {
+            double at = 1.5; At(at, () => Shot("start")); void Visit(string kind, string id, int i, string win) { At(at + .2, () => Stand(Place(kind, id, i))); string n = kind + id + (i > 0 ? i + "" : ""); At(at + 1.1, () => Shot(n)); At(at + 1.2, g.Interact); At(at + 1.6, () => { Check($"{n}: окно {g.screens.name}", g.screens.name == win); Shot(n + "-win"); }); At(at + 1.7, g.CloseUi); at += 1.7; }
+            Visit("trader", "luba", 0, "trade"); Visit("trader", "raya", 0, "trade"); Visit("trader", "zavhoz", 0, "trade"); Visit("bench", null, 0, "craft"); Visit("stash", null, 0, "inv"); Visit("radio", null, 0, "radio"); Visit("exit", null, 0, "exit"); for (int i = 0; i < 3; i++) Visit("patron", null, i, "patron");
+            foreach (var n in new[] { "skills", "journal", "pause" }) { var k = n; At(at + .1, () => g.OpenUi(k)); At(at + .5, () => Shot(k)); At(at + .6, g.CloseUi); at += .6; } At(at + .3, End);
+        }
+        /* ---------- Сделка, верстак, наряд настоящими щелчками ---------- */
+        void Click(Vector2 p, EventModifiers m = EventModifiers.None) { Send(EventType.MouseDown, p, 0, 1, m); Send(EventType.MouseUp, p, 0, 1, m); }
+        /// <summary>Находит щёлкающий элемент по надписи.</summary>
+        Vector2 Text(string s) { var l = Root.Query<Label>().ToList().Find(q => q.text.StartsWith(s)); for (VisualElement e = l; e != null; e = e.parent) if (e.ClassListContains("btn") || e.ClassListContains("tap")) return e.worldBound.center; return Vector2.zero; }
+        void Deal()
+        {
+            Profile p = null; double m0 = 0; int n0 = 0; int Has(string id) => Inv.Count(p.Bags().Append(p.stash).ToList(), o => o.id == id);
+            At(.5, () => { p = Me.p; g.OpenUi("trade", "luba"); }); At(.9, () => { m0 = p.money; n0 = Has("med_1"); Click(Of("med_1")); }); At(1.1, () => Click(Of("med_1"), EventModifiers.Shift)); At(1.3, () => { Shot("buy"); var own = Root.Query<VisualElement>(className: "it").ToList().Find(e => e.userData is Grids.Ref r && r.from.c == "pockets" && r.it.id == "bread"); Click(own.worldBound.center); }); At(1.6, () => Shot("sell"));
+            At(1.8, () => Click(Text("Оформить"))); At(2.1, () => { Check($"сделка: аптечек стало на {Has("med_1") - n0} больше, денег {m0} и {p.money}", Has("med_1") == n0 + 6 && p.money < m0 && Has("bread") == 0); Shot("done"); });
+            // Перетаскивание товара в середину и бинокль
+            Vector2 q = Vector2.zero; At(2.3, () => { q = Of("binoc_1"); Log($"бинокль на витрине: {q}"); Send(EventType.MouseDown, q); }); At(2.4, () => Send(EventType.MouseMove, q + new Vector2(15, 9))); At(2.5, () => Send(EventType.MouseMove, El("deal"))); At(2.7, () => Shot("drag")); At(2.8, () => Send(EventType.MouseUp, El("deal"))); At(3, () => Click(Text("Оформить"))); At(3.3, () => { Check("бинокль куплен", Has("binoc_1") == 1); g.CloseUi(); g.OpenUi("trade", "raya"); }); At(3.7, () => Click(Text("Схрон"))); At(3.9, () => Click(Of("aks74u_1") is var v && v != Vector2.zero ? v : El("it"))); At(4.2, () => Shot("raya-stash")); At(4.4, g.CloseUi);
+            // Бинокль встаёт в слот оружия
+            At(4.5, () => g.OpenUi("inv")); At(4.8, () => { q = Of("binoc_1"); Send(EventType.MouseDown, q); }); At(4.9, () => Send(EventType.MouseMove, q + new Vector2(15, 5))); At(5, () => Send(EventType.MouseMove, El("eq", 1))); At(5.2, () => { Send(EventType.MouseUp, El("eq", 1)); Check("бинокль встал во второй слот оружия", p.equip["w2"]?.id == "binoc_1"); }); At(5.5, () => Shot("binoc-slot")); At(5.6, () => { int n = p.stash.items.Count; Click(Text("Разложить")); Check("схрон разложен, вещи целы", p.stash.items.Count <= n && p.stash.items.Count > 0); }); At(5.9, () => Shot("sorted"));
+            // Верстак
+            At(6, () => { g.CloseUi(); g.OpenUi("craft"); }); At(6.3, () => { n0 = Has("combat_1"); m0 = p.EnergyNow(U.Now()); Click(Text("Собрать") is var c && c != Vector2.zero ? c : Text("Докупить")); }); At(6.6, () => { if (Has("combat_1") == n0) Click(Text("Собрать")); }); At(6.9, () => { Check($"верстак: куртка собрана, энергии {m0:0} и {p.EnergyNow(U.Now()):0}", Has("combat_1") == n0 + 1 && p.EnergyNow(U.Now()) < m0); Shot("crafted"); });
+            At(7, () => { p.money += 1e6; foreach (var (id, n) in Data.bench[2].items) Inv.Give(p.stash, id, n); g.screens.Draw(); }); At(7.3, () => Click(Text("Улучшить верстак"))); At(7.6, () => { Check("верстак улучшен до второго уровня", p.bench == 2); }); At(7.7, () => Click(Text("Опытный"))); At(8, () => Shot("tier2"));
+            // Наряд
+            At(8.1, () => { g.CloseUi(); g.OpenUi("radio"); }); At(8.4, () => { n0 = p.active.Count; Click(Text("Взять наряд")); }); At(8.7, () => { Check("наряд взят", p.active.Count == n0 + 1); Shot("taken"); foreach (var a in p.active) { var w = Data.quests[a.id]; a.prog = w.n; if (w.item != null) Inv.Give(p.stash, w.item, w.n); } m0 = p.money; g.screens.Draw(); }); At(9, () => Click(Text("Сдать"))); At(9.3, () => { Check($"наряд сдан, выплачено {p.money - m0}", p.active.Count == 0 && p.money > m0); Shot("paid"); }); At(9.5, () => { g.CloseUi(); g.OpenUi("journal"); }); At(9.7, () => Click(Text("Архив"))); At(10, () => Shot("notes")); At(10.1, () => Click(Text("Развитие"))); At(10.4, () => { Check("переход по вкладке в развитие", g.screens.name == "skills"); p.wear["combat:1"] = 140 + 56 * 3; p.wear["smg:1"] = 90; p.wear["combat:2"] = 200; g.screens.Draw(); }); At(10.7, () => Shot("skills")); At(10.8, () => Click(Text("Ремесло"))); At(11.1, () => Shot("skills-craft")); At(11.5, End);
+        }
+        /* ---------- Настройки и переназначение клавиш ---------- */
+        void Options()
+        {
+            var K = In.fake = new HashSet<KeyCode>(); void Tap(double at, KeyCode k) { At(at, () => K.Add(k)); At(at + .1, () => K.Remove(k)); } Vector2 Cell(Bind b, int i) { var l = Root.Query<Label>(className: "nm").ToList().Find(q => q.text == Settings.NameOf(b)); return l.parent.Query<VisualElement>(className: "kb").ToList()[i].worldBound.center; }
+            At(1.2, () => Click(Text("Настройки"))); At(1.6, () => { Check("настройки открылись из меню", g.screens.name == "settings"); Shot("game"); }); At(1.7, () => Click(Text("Видео"))); At(2.1, () => Shot("video")); At(2.2, () => Click(Text("Звук"))); At(2.6, () => Shot("sound")); At(2.7, () => { var s = Root.Q(className: "sl").worldBound; Send(EventType.MouseDown, new Vector2(s.x + s.width * .25f, s.center.y)); Send(EventType.MouseUp, new Vector2(s.x + s.width * .25f, s.center.y)); Check($"ползунок громкости: {g.set.vol:0.00}", Math.Abs(g.set.vol - .25f) < .03f); });
+            At(2.9, () => Click(Text("Управление"))); At(3.3, () => Shot("keys")); At(3.5, () => Click(Cell(Bind.Roll, 0))); At(3.7, () => Shot("wait")); Tap(3.9, KeyCode.G); At(4.2, () => Check($"кувырок теперь на {In.Name(Bind.Roll)}", g.set.keys[Bind.Roll][0] == KeyCode.G));
+            At(4.4, () => Click(Cell(Bind.Reload, 0))); Tap(4.6, KeyCode.E); At(4.9, () => { Check($"занятая клавиша: перезарядка {In.Name(Bind.Reload)}, обыск {In.Name(Bind.Use)}", g.set.keys[Bind.Reload][0] == KeyCode.E && g.set.keys[Bind.Use][0] == KeyCode.R); Shot("swapped"); }); At(5.1, () => Click(Cell(Bind.Aim, 1))); At(5.4, () => K.Add(KeyCode.Mouse3)); At(5.5, () => K.Remove(KeyCode.Mouse3)); At(5.8, () => Check($"боковая кнопка мыши: {In.Name(g.set.keys[Bind.Aim][1])}", g.set.keys[Bind.Aim][1] == KeyCode.Mouse3));
+            At(5.9, () => Click(Cell(Bind.Knife, 0))); Tap(6.1, KeyCode.Escape); At(6.4, () => Check("Esc отменяет назначение", g.screens.name == "settings" && g.set.keys[Bind.Knife][0] == KeyCode.Alpha3)); At(6.5, () => { var s = new Settings("test."); Check("раскладка и громкость пережили перезапуск", s.keys[Bind.Roll][0] == KeyCode.G && s.keys[Bind.Reload][0] == KeyCode.E && Math.Abs(s.vol - g.set.vol) < .001f); });
+            Tap(6.6, KeyCode.Escape); At(6.9, () => Check("Esc возвращает в меню", g.screens.name == "menu")); Tap(7, KeyCode.Return); At(10, () => { Check("Enter в меню открывает бар", g.InBar && !g.inMenu && !g.busy); K.Add(KeyCode.W); }); Tap(10.2, KeyCode.G); At(10.4, () => { Check("кувырок по новой клавише", Me.roll != null); K.Remove(KeyCode.W); }); Tap(11.2, KeyCode.Space); At(11.4, () => Check("старая клавиша больше не работает", Me.roll == null));
+            At(11.5, () => Stand(Place("trader", "luba"))); At(12, () => Shot("prompt")); Tap(12.1, KeyCode.R); At(12.5, () => Check("разговор по новой клавише", g.screens.name == "trade")); Tap(12.7, KeyCode.Escape); At(13, () => { Check("Esc закрывает торговлю", g.screens.name == null); g.screens.Open("settings"); }); At(13.4, () => Click(Text("Вернуть клавиши"))); At(13.6, () => Click(Text("Да"))); At(13.9, () => { Check("сброс вернул пробел", g.set.keys[Bind.Roll][0] == KeyCode.Space && g.set.keys[Bind.Reload][0] == KeyCode.R); Shot("reset"); g.CloseUi(); g.set.ui = 1.2f; g.Apply(); }); foreach (var (t, n, a) in new[] { (14.2, "skills", (string)null), (14.8, "trade", "raya"), (15.4, "inv", null), (16, "craft", null) }) { At(t, () => g.OpenUi(n, a)); At(t + .4, () => { var w = Root.Q(className: "win").worldBound; var r = Root.panel.visualTree.worldBound; Check($"крупный интерфейс, окно {n}: {w.width:0}×{w.height:0} на экране {r.width:0}×{r.height:0}", w.xMin >= -1 && w.yMin >= -1 && w.xMax <= r.width + 1 && w.yMax <= r.height + 1); }); At(t + .5, g.CloseUi); } At(16.8, () => Shot("big-hud")); At(17.2, End);
+        }
+        /* ---------- Сохранение на диск ---------- */
+        void Save()
+        {
+            string dir = Path.Combine(outDir, "save"); double money = 0; At(.5, () => { Check("нового файла ещё нет", !g.HasSave); g.Do(new Cmd { t = "trade", trader = "luba", buy = new List<(string, int)> { ("med_1", 2), ("binoc_1", 1) }, dest = "stash" }); money = Me.p.money; Check("после покупки файл записан", g.HasSave); });
+            At(1, () => { var s = new GameServer(new FileStore(dir)).Join(Game.ME); Check($"новый запуск: денег {s.profile.money}, бинокль в схроне", s.profile.money == money && s.profile.stash.items.Any(o => o.id == "binoc_1")); }); At(1.2, g.ToRaid);
+            At(9, () => { Check("начался рейд", Room != null); Room.npcs.Clear(); god = true; var e = Room.exits.Find(x => x.rule == "nopack"); g.Do(new Cmd { t = "drop", from = new Loc { c = "equip", slot = "pack" } }); Put(e); }); At(10, () => { Check("узкое Окно открыто сразу и пускает без рюкзака", Me.exit != null && Me.exit.block == null && Room.t < 60); Shot("exit"); });
+            At(17.5, () => { Check("вышли на первой минуте", Me.summary?.result == "out"); var s = new GameServer(new FileStore(dir)).Join(Game.ME); Check($"итог рейда записан: выходов {s.profile.outs}, рюкзака нет", s.profile.outs == 1 && s.profile.equip["pack"] == null && s.profile.equip["w1"] != null); Shot("summary"); }); At(18, g.ToBar); At(21, () => { Check("снова в баре с вынесенным", g.InBar && Me.p.equip["w1"] != null); End(); });
+        }
+
+        /* ---------- Прерванный рейд: три запуска подряд ---------- */
+        string StateFile => Path.Combine(CutDir, "state.txt"); int Items() => Me.p.Bags().Sum(q => q.items.Sum(o => o.n));
+        void Note() => File.WriteAllText(StateFile, string.Join("|", new[] { Room.t, Me.x, Me.y, Me.hp, Room.npcs.Count(n => n.dead), Room.npcs.Count, Items(), Me.p.stash.items.Count, Me.p.money }.Select(v => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture))));
+        double[] Noted() => File.ReadAllText(StateFile).Split('|').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        string Hud() => g.hud.root.Q(className: "bl").Query<Label>().First()?.text;
+        void Same(double late) { var s = Noted(); Check($"время {Room.t:0.0} из {s[0]:0.0} с", Room.t <= s[0] + .1 && Room.t >= s[0] - late); Check($"место: сдвиг {U.Dist(Me.x, Me.y, s[1], s[2]):0.00} м", U.Dist(Me.x, Me.y, s[1], s[2]) < .1); Check($"здоровье {Me.hp:0} и {s[3]:0}", Math.Abs(Me.hp - s[3]) < 1); Check($"тел {Room.npcs.Count(n => n.dead)}, врагов {Room.npcs.Count}", Room.npcs.Count(n => n.dead) == s[4] && Room.npcs.Count == s[5]); Check($"предметов при себе {Items()}", Items() == s[6]); }
+        void Cut()
+        {
+            Npc V = null; At(.5, () => { var a = Room.map.areas.Find(q => !q.infected); V = Room.npcs.First(n => n.area == a.key && n.gun != null); foreach (var n in Room.npcs.ToList()) if (U.Dist(n, V) < 70) Room.Damage(n, 9999, new Hurt { kind = "bullet", src = Me, dx = 1 }); Teleport(V.x + 1.6, V.y, Math.PI); Me.hp = 63; });
+            At(2, g.Interact); At(8, () => { Check("тело обыскано", Me.open != null && Me.open.searched); Shot("loot"); g.screens.TakeAll(); g.CloseUi(); }); At(9, () => { var w = System.Diagnostics.Stopwatch.StartNew(); var text = Room.Snapshot(Me); Log($"запись рейда: {text.Length / 1024} КБ, {w.Elapsed.TotalMilliseconds:0.0} мс"); Shot("before"); }); At(10, () => worst = 0);
+            At(19, () => { Log($"самый долгий кадр за 9 секунд с двумя записями рейда {worst * 1000:0.0} мс"); Note(); g.set.Forget(); System.Diagnostics.Process.GetCurrentProcess().Kill(); });
+        }
+        void Return()
+        {
+            At(1.5, () => { Check("меню предлагает вернуться", g.inMenu && g.Broken != null); Shot("menu"); }); At(2, () => Click(Text("Вернуться в рейд"))); At(9, () => { Check("рейд на паузе", Room != null && !g.busy && g.screens.name == "pause"); Same(5.2); double v = 0; Check($"на экране здоровье {Hud()}", double.TryParse(Hud(), out v) && Math.Abs(v - Me.hp) < 1); Shot("paused"); }); At(9.4, () => Click(Text("Продолжить")));
+            At(9.9, () => { Check("пауза снята", g.screens.name == null); Shot("resumed"); I.my = 1; }); At(11.5, () => { Stop(); var s = Noted(); Check($"игрок идёт дальше, прошёл {U.Dist(Me.x, Me.y, s[1], s[2]):0.0} м", U.Dist(Me.x, Me.y, s[1], s[2]) > 1); }); At(12.3, () => { Shot("moved"); }); At(12.8, () => { Note(); End(); });
+        }
+        void Refuse()
+        {
+            At(1.5, () => { Check("меню снова предлагает вернуться", g.Broken != null); g.screens.Enter(); }); At(8, () => { Check("Enter возвращает в рейд", Room != null); Same(.2); Click(Text("В главное меню")); }); At(9.5, () => { Check("выход в меню сохраняет рейд", g.inMenu && g.Broken != null && Math.Abs(g.Broken.t - Noted()[0]) < .2); Click(Text("Отказаться и умереть")); }); At(10, () => Shot("confirm")); At(10.4, () => Click(Text("Назад"))); At(10.8, () => { Check("можно передумать", g.Broken != null && g.screens.name == "menu"); Click(Text("Отказаться и умереть")); }); At(11.2, () => Click(Text("Отказаться и умереть")));
+            At(15, () => { var s = Noted(); Check("игрок в баре без вещей", g.InBar && !g.inMenu && Profile.SLOTS.All(k => Me.p.equip[k] == null) && Me.p.pockets.items.Count == 0); Check($"схрон {Me.p.stash.items.Count}, деньги {Me.p.money}", Me.p.stash.items.Count == s[7] && Me.p.money == s[8]); Check($"смертей {Me.p.deaths}", Me.p.deaths == 1); Shot("bar"); }); At(15.5, () => g.OpenUi("inv")); At(16, () => Shot("inv"));
+            At(16.3, () => { g.CloseUi(); g.ToMenu(); }); At(17, () => { Check("меню больше не предлагает рейд", g.Broken == null && !File.Exists(Path.Combine(CutDir, Game.ME + ".raid.json"))); Shot("menu"); }); At(17.5, End);
+        }
+
+        /* ---------- Выход через Окно ---------- */
+        void Exit()
+        {
+            god = true; At(0, () => Room.npcs.Clear()); Pt W(string rule) => Room.exits.Find(q => q.rule == rule);
+            At(.2, () => Put(W(null))); At(.5, () => Check("обычное Окно до пяти минут закрыто", Me.exit?.block == "closed" && Room.t < 60)); At(1, () => Shot("closed")); At(1.1, () => Put(W("nopack"))); At(1.6, () => { Check("узкое Окно открыто с начала, но с рюкзаком не пускает", Me.exit?.block == "nopack" && !Room.exitsOpen); Shot("nopack"); });
+            At(2, () => Put(W("noarmor"))); At(2.6, () => { Check("второе Окно открыто с начала, но в броне не пускает", Me.exit?.block == "noarmor" && !Room.exitsOpen); Shot("noarmor"); Room.t = 299.5; }); At(3.4, () => Check("через пять минут открылись все", Room.exitsOpen));
+            At(3.5, () => Put(W(null))); At(6.5, () => { Check("обычное Окно пропускает", Me.exit != null && Me.exit.block == null && Me.exit.t > 2); Shot("open"); });
+            At(11.5, () => { Check("рейд закончен выходом", Me.summary?.result == "out" && g.screens.name == "summary"); Shot("summary"); });
+            string gun = null; At(12, () => { gun = Me.p.equip["w1"]?.id; g.ToBar(); }); At(14.5, () => { Check("в баре с теми же вещами", g.InBar && Me.p.equip["w1"]?.id == gun && gun != null); g.ToRaid(); }); At(21, () => { Check("второй рейд начался", Room != null && Me.summary == null); Shot("again"); });
+            At(21.3, () => { god = false; Me.hp = 1; Room.Damage(Me, 500, new Hurt { kind = "anom" }); }); At(22.1, () => Shot("death")); At(24.2, () => { Check("после смерти показан итог", g.screens.name == "summary" && Me.summary.result == "dead"); Shot("dead"); });
+            At(24.6, g.ToBar); At(27, () => { Check("после смерти снаряжение пропало, схрон цел", g.InBar && Me.p.equip["w1"] == null && Me.p.stash.items.Count > 0); Shot("bar"); }); At(27.4, End);
+        }
+
+        /* ---------- Игра по правилам: бот сам ходит, стреляет и обыскивает ---------- */
+        const double LIMIT = 45; List<Pt> path; double pathT, stuck, lastX, lastY; int kills, looted; Cont goal; bool rolled, ran, shotFire, fought, done; readonly HashSet<int> skip = new HashSet<int>();
+        void Soon(double d, string n) => plan.Add((t + d, () => Shot(n)));
+        void Go(double x, double y, bool sprint)
+        {
+            if ((pathT -= Time.deltaTime) < 0 || path == null) { path = Room.space.Path(Me.x, Me.y, x, y); pathT = .7; }
+            while (path != null && path.Count > 0 && U.Dist(path[0], Me) < .8) path.RemoveAt(0);
+            var q = path != null && path.Count > 0 ? path[0] : new Pt(x, y); double a = Math.Atan2(q.y - Me.y, q.x - Me.x), c = Math.Cos(g.yaw), s = Math.Sin(g.yaw), dx = Math.Cos(a), dy = Math.Sin(a);
+            I.mx = c * dy - s * dx; I.my = s * dy + c * dx; I.sprint = sprint; turn = a;
+            stuck += Time.deltaTime; if (stuck < 3) return; if (U.Dist(lastX, lastY, Me.x, Me.y) < .5) { Log("застрял, кувырок"); if (goal != null) skip.Add(goal.id); goal = null; path = null; g.Act("roll"); } stuck = 0; lastX = Me.x; lastY = Me.y;
+        }
+        void Finish(string why) { done = true; Stop(); Log($"{why}; убито {kills}, обыскано {looted}, спринт {(ran ? "был" : "не был")}, кувырок {(rolled ? "был" : "не был")}, здоровье {Me.hp:0}"); Shot("last"); At(t + 2.5, End); }
+        void Fight()
+        {
+            if (Me.dead) { Finish("бот погиб"); return; } if (t > LIMIT) { Finish("время вышло"); return; }
+            int k = Room.npcs.Count(n => n.dead); if (k > kills) { kills = k; Log($"убит враг, здоровье {Me.hp:0}, в магазине {Me.p.equip["w1"]?.mag}"); if (k == 1) { Soon(.15, "kill"); Soon(1.2, "body"); } }
+            if (Me.open != null)
+            {
+                Stop(); if (!Me.open.searched) return; var c = Me.open; if (looted == 0) Shot("loot"); int n = c.grid.items.Count; g.screens.TakeAll(); looted++; Log($"обыск: {c.name}, вещей {n}, осталось {c.grid.items.Count}"); skip.Add(c.id); if (goal != null) skip.Add(goal.id); goal = null; g.CloseUi(); return;
+            }
+            if (Me.hp < 55 && Me.use == null && Me.heal == null) g.Act("quick", null, 0);
+            var e = Room.npcs.Where(n => !n.dead && U.Dist(n, Me) < 30 && Room.space.Sees(Me.x, Me.y, n.x, n.y, 1.2)).OrderBy(n => U.Dist(n, Me)).FirstOrDefault(); fought = e != null; I.fire = false;
+            if (e != null)
+            {
+                double D = U.Dist(e, Me); turn = Math.Atan2(e.y - Me.y, e.x - Me.x); bool on = Math.Abs(U.AngDiff(g.yaw, turn)) * D < .5; I.fire = on && D < 26 && Me.reload == null; I.aim = D > 9; I.sprint = false; I.my = D > 14 ? 1 : D < 6 ? -1 : 0; I.mx = Math.Sin(t * 1.7) > 0 ? 1 : -1; path = null; goal = null;
+                if (Me.hurtT < .3 && Me.stam > 60 && Me.roll == null) { g.Act("roll"); if (!rolled) { rolled = true; Soon(.22, "roll"); } } if (Me.p.equip["w1"]?.mag == 0 && Me.reload == null) g.Act("reload"); if (!shotFire && I.fire) { shotFire = true; Soon(.12, "shooting"); } return;
+            }
+            I.aim = false; if (goal == null || skip.Contains(goal.id)) { goal = Room.conts.Where(c => !skip.Contains(c.id) && c.type == "body" && U.Dist(c, Me) < 40).OrderBy(c => U.Dist(c, Me)).FirstOrDefault(); path = null; }
+            if (goal != null) { if (U.Dist(goal, Me) < 1.6) { Stop(); g.Interact(); if (Me.open == null) skip.Add(goal.id); } else Go(goal.x, goal.y, false); return; }
+            var f = Room.npcs.Where(n => !n.dead).OrderBy(n => U.Dist(n, Me)).FirstOrDefault(); if (f == null) { Finish("врагов не осталось"); return; }
+            Go(f.x, f.y, Me.stam > 40 || Me.sprint && Me.stam > 5); if (!ran && Me.sprint && U.Hypot(Me.vx, Me.vy) > 5.5) { ran = true; Soon(.4, "sprint"); }
+        }
+        public void Think(float dt)
+        {
+            if (!started) { started = true; turn = g.yaw; } t += dt; if (t > 1) { float u = Time.unscaledDeltaTime; fpsT += u; fpsN++; if (t > 2 && u > worst) worst = u; }
+            int i = plan.FindIndex(q => q.t <= t); if (i >= 0) { var a = plan[i].a; plan.RemoveAt(i); a(); }
+            if (god && !Me.dead) Me.hp = Me.stam = 100; if (human) return; if (mode == "look" || mode == "zoo" || mode == "optic" || mode == "bar") g.yaw = turn; else if (mode == "play") { if (!done) Fight(); g.yaw = U.TurnTo(g.yaw, turn, (fought ? 7 : 4) * dt); }
+        }
+    }
+}

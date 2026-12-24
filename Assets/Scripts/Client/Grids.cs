@@ -1,0 +1,104 @@
+// Сетки предметов: отрисовка, перетаскивание, поворот, быстрый перенос, меню, карточки. Ими пользуются инвентарь, схрон и торговля.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using S20.Sim;
+using UnityEngine;
+using UnityEngine.UIElements;
+using static S20.Client.Ui;
+using Grid = S20.Sim.Grid;
+
+namespace S20.Client
+{
+    /// <summary>Как показать сетку: какие вещи приглушить, отметить, подписать.</summary>
+    public sealed class GridLook { public Func<Item, bool> dim, mark; public Func<Item, string> badge; }
+    /// <summary>Режим торговли: щелчок по вещи не переносит её, а добавляет в сделку.</summary>
+    public sealed class DealMode { public Action<Item, int> buy; public Action<Grids.Ref> pick; public Func<Item, string, string> price; }
+
+    /// <summary>Сетки предметов: отрисовка, перетаскивание, поворот на R, быстрый перенос, меню по правой кнопке.</summary>
+    public sealed class Grids
+    {
+        public const int C = 50; public static readonly Dictionary<string, string> SLOT = new Dictionary<string, string> { ["armor"] = "Костюм", ["w1"] = "Оружие 1", ["w2"] = "Оружие 2", ["knife"] = "Нож", ["pack"] = "Рюкзак" };
+        public sealed class Ref { public Item it; public Loc from; public VisualElement e; public ItemDef d => it.d; }
+        sealed class Drop { public string kind, c, slot; public int i; public Grid g; public VisualElement e, clip; }
+        /// <summary>Строка списка, над которой всплывает карточка предмета.</summary>
+        sealed class TipRef { public string id; }
+        public DealMode mode; public bool Dragging => drag != null;
+        readonly Game app; readonly VisualElement root; readonly List<Drop> drops = new List<Drop>(); Texture2D tile; Ref press, drag; Vector2 at, pressAt; int rot; VisualElement ghost, foot, menu, card; Loc to; int toQuick = -1; bool toGround, toDeal, pressShift; object hover; public bool Busy => drag != null || menu != null;
+
+        public Grids(Game app, VisualElement root) { this.app = app; this.root = root; root.RegisterCallback<PointerDownEvent>(Down); root.RegisterCallback<PointerMoveEvent>(Move); root.RegisterCallback<PointerUpEvent>(Up); }
+        static string[] SlotsFor(ItemDef d) => d.cat == "weapon" || d.slot == "weapon" ? new[] { "w1", "w2" } : Profile.SLOTS.Contains(d.slot) ? new[] { d.slot } : new string[0];
+        Texture2D Tile() { if (tile) return tile; tile = new Texture2D(C, C, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Point }; var l = V3.Hex("#4a5d54"); var b = V3.Hex("#2d3b35"); for (int y = 0; y < C; y++) for (int x = 0; x < C; x++) tile.SetPixel(x, y, x == 0 || y == C - 1 ? l : b); tile.Apply(); return tile; }
+        public void Reset() { drops.Clear(); hover = null; Hide(); }
+        void Hide() { card?.RemoveFromHierarchy(); card = null; } public void CloseMenu() { menu?.RemoveFromHierarchy(); menu = null; }
+
+        VisualElement Pic(Item it, int r) { var p = Img(Icon(it.id), "pic"); p.style.width = it.d.w * C - 4; p.style.height = it.d.h * C - 6; if (r != 0) p.style.rotate = new Rotate(new Angle(90)); return p; }
+        VisualElement Item(Item it, string c, string slot = null)
+        {
+            var d = it.d; var e = new VisualElement().Cls("it"); if (slot != null) { e.AddToClassList("in-slot"); var p = Img(Icon(it.id), "pic"); p.style.width = p.style.height = Length.Percent(100); e.Add(p); } else { e.Put(it.x * C, it.y * C); e.style.width = it.W * C; e.style.height = it.H * C; if (it.hid) { e.AddToClassList("hid"); e.Add(H("?")); return e; } var t = Tier(d.tier); e.style.borderBottomColor = t; e.style.backgroundColor = Color.Lerp(V3.Hex("#3b4c44"), t, .15f); e.Add(Pic(it, it.r)); }
+            if (d.cat == "weapon") e.Add(H($"{it.mag}/{d.mag}", "n sh" + (it.mag > 0 ? "" : " low"))); else if (it.n > 1) e.Add(H(it.n + "", "n sh")); else if (d.cat == "pack" && slot == null && it.grid.items.Count > 0) e.Add(H("с вещами", "n sh"));
+            e.userData = new Ref { it = it, e = e, from = slot != null ? new Loc { c = "equip", slot = slot } : new Loc { c = c, uid = it.uid } }; return e;
+        }
+        public VisualElement Tip(VisualElement e, string id) { e.pickingMode = PickingMode.Position; e.userData = new TipRef { id = id }; return e; }
+        public VisualElement Deal(VisualElement e) { drops.Add(new Drop { kind = "deal", e = e }); return e; }
+        public VisualElement Grid(string c, Grid g, GridLook look = null) { var e = Div("grid"); e.style.width = g.w * C + 1; e.style.height = g.h * C + 1; e.style.backgroundImage = new StyleBackground(Tile()); e.style.backgroundRepeat = new BackgroundRepeat(Repeat.Repeat, Repeat.Repeat); e.style.backgroundSize = new BackgroundSize(C, C); foreach (var it in g.items) { var q = Item(it, c); e.Add(q); if (look == null) continue; if (look.dim?.Invoke(it) == true) q.AddToClassList("dim"); if (look.mark?.Invoke(it) == true) q.Add(Div("mk")); var b = look.badge?.Invoke(it); if (b != null) q.Add(H(b, "bd")); } drops.Add(new Drop { kind = c == "shop" ? "shop" : "grid", c = c, g = g, e = e }); return e; }
+        public VisualElement Slot(string s, float w, float h) { var it = app.Me.p.equip[s]; var e = Div("eq" + (app.Me.active == s ? " act" : ""), T(SLOT[s], "cap"), it != null ? Item(it, "equip", s) : null, it != null ? H(it.d.name, "nm") : null); e.style.width = w; e.style.height = h; if (it != null) e.style.borderBottomColor = Tier(it.d.tier); drops.Add(new Drop { kind = "slot", slot = s, e = e }); return e; }
+        public VisualElement Quick(int i, string id, bool on, int n) { var e = Div("q" + (on ? "" : " off"), id != null && on ? Img(Icon(id), "img") : null, Key(In.Name(Bind.Quick1 + i)), id != null && on ? H(n + "", "n sh") : null); if (id != null && on) e.style.borderBottomColor = Tier(Data.items[id].tier); if (on) drops.Add(new Drop { kind = "quick", i = i, e = e }); return e; }
+        public void Ground(VisualElement e) => drops.Add(new Drop { kind = "ground", e = e });
+
+        static object FindAny(IEventHandler t) { for (var e = t as VisualElement; e != null; e = e.parent) if (e.userData is Ref || e.userData is TipRef) return e.userData; return null; }
+        static Ref Find(IEventHandler t) => FindAny(t) as Ref;
+        /// <summary>Место под курсором. То, что уехало за край прокрутки, не считается.</summary>
+        Drop Over(Vector2 p) => drops.Find(d => { if (d.e.panel == null || !d.e.worldBound.Contains(p)) return false; if (d.clip == null) { d.clip = d.e; for (var q = d.e.parent; q != null; q = q.parent) if (q is ScrollView s) { d.clip = s.contentViewport; break; } } return d.clip.worldBound.Contains(p); });
+        void Down(PointerDownEvent ev)
+        {
+            var r = Find(ev.target as IEventHandler); if (menu != null) { bool inside = menu.worldBound.Contains(ev.position); if (inside) return; CloseMenu(); } Hide(); hover = null;
+            if (ev.button == 1) { if (r != null && r.from.c == "shop") mode?.buy(r.it, -1); else if (r != null) Context(r, ev.position); else { var q = Over(ev.position); if (q?.kind == "quick") app.Do(new Cmd { t = "bind", i = q.i }); } return; } if (ev.button != 0 || r == null || r.it.hid) return;
+            if (mode != null) { press = r; pressAt = at = ev.position; pressShift = ev.shiftKey; return; }
+            if (ev.clickCount == 2) { press = null; Main(r); return; } if (ev.ctrlKey || ev.shiftKey) { Fast(r); return; } press = r; pressAt = at = ev.position;
+        }
+        void Move(PointerMoveEvent ev)
+        {
+            at = ev.position; if (press != null && (at - pressAt).magnitude > 6) { drag = press; press = null; rot = drag.it.r; drag.e.AddToClassList("lift"); Hide(); ghost = Div("ghost"); foot = Div("foot"); root.Add(ghost); } if (drag != null) { Hint(); return; }
+            var any = menu == null ? FindAny(ev.target as IEventHandler) : null; var r = any as Ref; object h = (object)r?.it ?? (any as TipRef)?.id; if (!Equals(h, hover)) { Hide(); hover = h; if (h != null && r?.it.hid != true) { var it = r?.it ?? new Item((string)h); var sl = SlotsFor(it.d); card = Card(it, r != null && r.from.c == "equip" || sl.Length == 0 ? null : app.Me.p.equip[sl[0]], sl.Length > 0 && !app.Me.p.CanWear(it.d) ? "Узел этого уровня ещё не открыт в ветке ношения" : null, r != null ? mode?.price(it, r.from.c) : null); card.pickingMode = PickingMode.Ignore; card.style.visibility = Visibility.Hidden; root.Add(card); var c = card; card.RegisterCallback<GeometryChangedEvent>(_ => { if (c == card) { Place(c, at, 20, 14); c.style.visibility = Visibility.Visible; } }); } }
+            if (card != null) Place(card, at, 20, 14);
+        }
+        void Place(VisualElement e, Vector2 p, float dx, float dy) { float W = root.resolvedStyle.width, Hh = root.resolvedStyle.height, w = e.resolvedStyle.width, h = e.resolvedStyle.height; if (float.IsNaN(w)) return; p = root.WorldToLocal(p); e.Put(p.x + dx + w > W ? Mathf.Max(4, p.x - w - 14) : p.x + dx, Mathf.Clamp(p.y + dy, 4, Mathf.Max(4, Hh - h - 6))); }
+        /// <summary>Рисует призрак под курсором и рамку на месте, куда предмет ляжет.</summary>
+        void Hint()
+        {
+            var d = drag.d; float w = (rot != 0 ? d.h : d.w) * C, h = (rot != 0 ? d.w : d.h) * C; var l = root.WorldToLocal(at); ghost.Clear(); ghost.Add(Pic(drag.it, rot)); ghost.style.width = w; ghost.style.height = h; ghost.Put(l.x - w / 2, l.y - h / 2); foreach (var q in drops) { q.e.RemoveFromClassList("ok"); q.e.RemoveFromClassList("no"); } foot.RemoveFromHierarchy(); to = null; toQuick = -1; toGround = toDeal = false; var o = Over(at); if (o == null) return; bool shop = drag.from.c == "shop";
+            if (o.kind == "deal" || shop) { if (o.kind != "shop") { toDeal = o.kind == "deal" || o.kind == "grid"; if (o.kind == "deal") o.e.AddToClassList("ok"); } return; } if (o.kind == "shop") return;
+            if (o.kind == "grid")
+            {
+                var b = o.e.worldBound; int iw = rot != 0 ? d.h : d.w, ih = rot != 0 ? d.w : d.h, x = Mathf.Clamp(Mathf.RoundToInt((at.x - w / 2 - b.x) / C), 0, Mathf.Max(0, o.g.w - iw)), y = Mathf.Clamp(Mathf.RoundToInt((at.y - h / 2 - b.y) / C), 0, Mathf.Max(0, o.g.h - ih)), cx = (int)((at.x - b.x) / C), cy = (int)((at.y - b.y) / C); var s = o.g.At(cx, cy); bool st = s != null && s != drag.it && s.id == drag.it.id && d.stack > 1 && !s.hid, ok = st || o.g.Fits(drag.it, x, y, rot);
+                to = st ? new Loc { c = o.c, x = cx, y = cy, r = rot } : new Loc { c = o.c, x = x, y = y, r = rot }; if (!ok) ok = app.Me.p.CanSwap(drag.from, to, app.Me.open); foot.EnableInClassList("ok", ok); foot.EnableInClassList("no", !ok); foot.Put((st ? s.x : x) * C, (st ? s.y : y) * C); foot.style.width = st ? s.W * C : w; foot.style.height = st ? s.H * C : h; o.e.Add(foot);
+            }
+            else if (o.kind == "slot") { bool ok = SlotsFor(d).Contains(o.slot); o.e.AddToClassList(ok ? "ok" : "no"); if (ok) to = new Loc { c = "equip", slot = o.slot }; } else if (o.kind == "quick" && (d.cat == "med" || d.cat == "food")) { o.e.AddToClassList("ok"); toQuick = o.i; } else if (o.kind == "ground") toGround = true;
+        }
+        void Up(PointerUpEvent ev)
+        {
+            var pr = press; press = null; if (ev.button != 0) return; if (drag == null) { if (pr != null && mode != null) { if (pr.from.c == "shop") mode.buy(pr.it, pressShift ? 5 : 1); else mode.pick(pr); } return; }
+            at = ev.position; Hint(); var g = drag; var t = to; int q = toQuick; bool gr = toGround, dl = toDeal; Cancel(); if (dl) { if (g.from.c == "shop") mode?.buy(g.it, 1); else mode?.pick(g); } else if (q >= 0) app.Do(new Cmd { t = "bind", i = q, id = g.it.id }); else if (gr) app.Do(new Cmd { t = "drop", from = g.from }); else if (t != null) app.Do(new Cmd { t = "move", from = g.from, to = t });
+        }
+        public void Cancel() { press = null; if (drag == null) return; drag.e.RemoveFromClassList("lift"); drag = null; ghost?.RemoveFromHierarchy(); foot?.RemoveFromHierarchy(); foreach (var q in drops) { q.e.RemoveFromClassList("ok"); q.e.RemoveFromClassList("no"); } }
+        public void Rotate() { if (drag == null) return; rot = rot != 0 ? 0 : 1; Hint(); }
+
+        /// <summary>Куда предмет уходит по Ctrl+клику.</summary>
+        public void Fast(Ref r)
+        {
+            var me = app.Me; bool pk = me.p.equip["pack"] != null, bar = app.InBar, loot = me.open != null || bar; string far = bar ? "stash" : "loot"; var own = pk ? new List<string> { "pack", "pockets" } : new List<string> { "pockets" }; string c = r.from.c; var list = c == far ? own : c == "equip" ? r.from.slot == "pack" ? new List<string> { loot ? far : "pockets" } : bar ? new List<string>(own) { far } : own : loot ? new List<string> { far } : c == "pack" ? new List<string> { "pockets" } : pk ? new List<string> { "pack" } : new List<string>();
+            Res last = null; foreach (var t in list) { last = app.Do(new Cmd { t = "move", from = r.from, to = new Loc { c = t } }, true); if (last.ok) return; } if (last != null) app.Say(last.msg);
+        }
+        /// <summary>Двойной клик: надеть, применить или снять.</summary>
+        void Main(Ref r) { var p = app.Me.p; var s = SlotsFor(r.d); if (r.from.c == "equip") Fast(r); else if (s.Length > 0) app.Do(new Cmd { t = "move", from = r.from, to = new Loc { c = "equip", slot = s.FirstOrDefault(k => p.equip[k] == null) ?? s[0] } }); else if (r.d.cat == "med" || r.d.cat == "food") app.Do(new Cmd { t = "use", from = r.from }); else Fast(r); }
+        void Context(Ref r, Vector2 p)
+        {
+            var d = r.d; var from = r.from; if (r.it.hid) return; menu = new VisualElement().Cls("menu"); menu.Add(H(d.name, "t")); void Add(string t, Action f) { var e = Div("i", T(t)); e.pickingMode = PickingMode.Position; e.RegisterCallback<PointerUpEvent>(ev => { if (ev.button != 0) return; ev.StopPropagation(); CloseMenu(); f(); }); menu.Add(e); }
+            if (from.c != "equip") foreach (var s in SlotsFor(d)) Add("Надеть: " + SLOT[s].ToLower(), () => app.Do(new Cmd { t = "move", from = from, to = new Loc { c = "equip", slot = s } })); else Add("Снять", () => Fast(r));
+            if (d.cat == "med" || d.cat == "food") { Add("Применить", () => app.Do(new Cmd { t = "use", from = from })); for (int i = 0; i < Math.Min(Profile.QUICK_MAX, app.Me.st?.quick ?? 1); i++) { int k = i; Add($"Быстрый слот {In.Name(Bind.Quick1 + i)}{(app.Me.p.quick[i] == d.id ? ", уже там" : "")}", () => app.Do(new Cmd { t = "bind", i = k, id = d.id })); } }
+            if (d.cat == "weapon" && r.it.mag > 0) Add("Разрядить", () => app.Do(new Cmd { t = "unload", from = from })); if (r.it.n > 1 && from.c != "equip") Add("Разделить пополам", () => app.Do(new Cmd { t = "split", from = from })); if (from.c != "equip") Add(from.c == "loot" ? "Забрать" : "Переложить", () => Fast(r)); if (!app.InBar) Add("Бросить на землю", () => app.Do(new Cmd { t = "drop", from = from }));
+            root.Add(menu); var l = root.WorldToLocal(p); menu.Put(l.x, l.y); var m = menu; menu.RegisterCallback<GeometryChangedEvent>(_ => Place(m, p, 0, 0));
+        }
+    }
+}
