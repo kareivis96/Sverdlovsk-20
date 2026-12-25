@@ -16,13 +16,13 @@ namespace S20.Sim
         {
             sight = Sight(m.weather);
             exits = m.exits; foreach (var e in exits) e.id = Id(); anoms = m.anoms; foreach (var a in anoms) a.phase = rng.F() * 5;
-            var lr = new Rng(unchecked((uint)(m.seed ^ 0x5bd1e995)));
-            foreach (var c in m.conts) { var d = Data.containers[c.type]; conts.Add(Fill(new Cont { id = Id(), type = c.type, name = d.name, x = c.x, y = c.y, rot = c.rot, area = c.area }, Data.RollContainer(lr, c.type, c.tier), d.w, d.h)); }
+            var lr = new Rng(unchecked((uint)(m.seed ^ 0x5bd1e995))); var mr = new Rng(unchecked((uint)(m.seed ^ 0x3c6ef372)));
+            foreach (var c in m.conts) { var d = Data.containers[c.type]; conts.Add(Fill(new Cont { id = Id(), type = c.type, name = d.name, x = c.x, y = c.y, rot = c.rot, area = c.area }, Data.RollContainer(lr, c.type, c.tier).Concat(Data.RollMods(mr, c.type, c.tier)), d.w, d.h)); }
             foreach (var a in m.arts) { var it = Data.RollCat(lr, "artifact", a.tier); var d = Data.items[it.id]; conts.Add(Fill(new Cont { id = Id(), type = "art", tier = d.tier, name = d.name, x = a.x, y = a.y }, new List<Roll> { it }, 2, 2, false)); }
             foreach (var s in m.spawns) npcs.Add(Ai.Make(this, s));
             probeT = rng.Range(110, 260); hootT = rng.Range(330, 700);
         }
-        Cont Fill(Cont c, List<Roll> list, int w, int h, bool hide = true)
+        Cont Fill(Cont c, IEnumerable<Roll> list, int w, int h, bool hide = true)
         {
             c.grid = new Grid(w, h); c.searched = !hide;
             foreach (var l in list) { if (l.note >= 0) { c.note = l.note; continue; } var it = new Item(l.id, l.n) { hid = hide }; c.grid.Add(it); /* не поместилось, значит предмета просто нет */ }
@@ -73,7 +73,7 @@ namespace S20.Sim
             {
                 var rd = rng.Pick(m.roads); var q = rng.Pick(rd.pts); double x = q.x + rng.Range(-12, 12), y = q.y + rng.Range(-12, 12);
                 if (x < 30 || y < 30 || x > m.size - 30 || y > m.size - 30 || !space.Free(x, y, 1.6) || (m.only == null && m.areas.Any(A => U.Dist(A.x, A.y, x, y) < A.r))) continue;
-                var d = Data.containers["drop"]; double rot = rng.F() * 6; var c = Fill(new Cont { id = Id(), type = "drop", name = d.name, x = x, y = y, rot = rot, born = t }, Data.RollContainer(rng, "drop", 3), d.w, d.h);
+                var d = Data.containers["drop"]; double rot = rng.F() * 6; var c = Fill(new Cont { id = Id(), type = "drop", name = d.name, x = x, y = y, rot = rot, born = t }, Data.RollContainer(rng, "drop", 3).Concat(Data.RollMods(rng, "drop", 3)), d.w, d.h);
                 conts.Add(c); probe = c; Emit(new Ev { t = "probe", x = x, y = y }); News("probe", "«Контур» сбросил грузовой зонд. Место отмечено на карте.");
                 for (int k = 0; k < 3; k++) { string type = m.only ?? rng.PickOf("merc", "merc", "scrapper", "brigadier"); var s = new Spawn { type = type, x = x + 6 + k * 1.5, y = y + rng.Range(-5, 5), roam = 7 }; if (space.Free(s.x, s.y, 0.6)) npcs.Add(Ai.Make(this, s)); }
                 return;
@@ -175,7 +175,7 @@ namespace S20.Sim
             if (n.gun != null) { if (n.kit?.gun != null || rng.Chance(b.gun)) list.Insert(0, new Roll { id = n.gunId }); int at = U.Clamp(Data.RollTier(rng, n.d.tier - 0.5), 1, 5); list.Add(new Roll { id = "ammo" + n.gun.cal + "_" + at, n = rng.Int(8, Math.Min(40, Data.items["ammo" + n.gun.cal + "_1"].stack)) }); }
             if (n.kit != null) { if (n.kit.armor != null) list.Insert(0, new Roll { id = n.kit.armor }); if (n.kit.pack != null) list.Insert(0, new Roll { id = n.kit.pack }); }
             else if (b.armor > 0 && rng.Chance(b.armor)) list.Add(new Roll { id = (sci || rng.Chance(0.3) ? "science" : "combat") + "_" + n.d.tier });
-            if (b.pack > 0 && n.kit == null && rng.Chance(b.pack)) list.Add(new Roll { id = "pack_" + n.d.tier });
+            if (b.pack > 0 && n.kit == null && rng.Chance(b.pack)) list.Add(new Roll { id = "pack_" + n.d.tier }); list.AddRange(Data.RollMods(rng, n.d.loot, b.tier));
             conts.Add(Fill(new Cont { id = Id(), type = "body", body = n.id, name = n.d.name, x = n.x, y = n.y, rot = n.yaw }, list, 8, 8));
             if (o.src is Player k) CreditKill(k, n, o);
         }

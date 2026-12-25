@@ -10,6 +10,10 @@ namespace S20.Sim
         public int n = 1, x, y, r, mag; public string magId; public Grid grid; public bool hid;
         /// <summary>Пустой рюкзак свёрнут и занимает 1 × 2 клетки.</summary>
         public bool fold;
+        /// <summary>Обвесы по гнёздам Mods.SLOTS или null. Массив не меняют на месте: его делят копии предмета.</summary>
+        public string[] mods; ItemDef eff; string[] effOf;
+        /// <summary>Характеристики оружия с учётом обвесов.</summary>
+        public ItemDef gun { get { if (mods == null) return d; if (effOf != mods) { eff = Mods.Apply(d, mods); effOf = mods; } return eff; } }
         public Item(string id, int n = 1)
         {
             this.id = id; this.n = n; d = Data.items[id]; uid = U.Uid();
@@ -124,13 +128,13 @@ namespace S20.Sim
         public static double Weight(Item it)
         {
             double w = it.d.weight * it.n;
-            if (it.mag > 0) w += it.mag * (it.magId != null ? Data.items[it.magId].weight : 0.01);
+            if (it.mag > 0) w += it.mag * (it.magId != null ? Data.items[it.magId].weight : 0.01); if (it.mods != null) foreach (var m in it.mods) if (m != null) w += Data.items[m].weight;
             if (it.grid != null) foreach (var o in it.grid.items) w += Weight(o);
             return w;
         }
         public static double Value(Item it)
         {
-            double v = it.d.price * it.n + (it.mag > 0 && it.magId != null ? it.mag * Data.items[it.magId].price : 0);
+            double v = it.d.price * it.n + (it.mag > 0 && it.magId != null ? it.mag * Data.items[it.magId].price : 0); if (it.mods != null) foreach (var m in it.mods) if (m != null) v += Data.items[m].price;
             if (it.grid != null) foreach (var o in it.grid.items) v += Value(o);
             return v;
         }

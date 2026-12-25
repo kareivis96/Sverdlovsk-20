@@ -14,6 +14,11 @@ namespace S20.Sim
         /// <summary>Подброс ствола за выстрел, градусы.</summary>
         public double recoil;
         public bool silent, seal;
+        /// <summary>Оружие: время прицеливания и доставания в секундах, множитель разброса через прицел, кратность оптики (0, если её нет).</summary>
+        public double ads, draw, aim = 1, zoom;
+        /// <summary>Обвес: вид, типы оружия, на которые он ставится, и на какую долю меняет показатели.</summary>
+        public string kind; public string[] fits; public Dictionary<string, double> fx;
+        internal ItemDef Copy() => (ItemDef)MemberwiseClone();
         public Dictionary<string, double> buff;
         public string FullName => grade != null ? name + ", " + grade : name;
     }
@@ -66,7 +71,9 @@ namespace S20.Sim
         public static readonly Dictionary<string, double[]> contSize = new Dictionary<string, double[]>();
         public static double[] craftEnergy;
         public static double energyMax, energyRegenS, noteChance;
-        static readonly Dictionary<string, List<ItemDef>[]> byCat = new Dictionary<string, List<ItemDef>[]>();
+        static readonly Dictionary<string, List<ItemDef>[]> byCat = new Dictionary<string, List<ItemDef>[]>(); static readonly Dictionary<string, double> modLoot = new Dictionary<string, double>(); static readonly List<string> modKinds = new List<string>();
+        /// <summary>Какие гнёзда есть у типа оружия: имя гнезда и типа подряд.</summary>
+        internal static readonly HashSet<string> modSlots = new HashSet<string>();
         public static bool Ready { get; private set; }
 
         public static List<(string k, double w)> Weights(J j) { var o = new List<(string, double)>(); if (j != null) foreach (var e in j.obj) o.Add((e.k, e.v.num)); return o; }
@@ -77,6 +84,7 @@ namespace S20.Sim
         {
             string c = d.cls; d.range = Math.Round(d.range * (c == "assault" ? 2.1 : c == "smg" ? 1.9 : c == "sniper" ? 2.6 : c == "shotgun" ? 1.3 : 1.7)); d.speed *= c == "sniper" ? 3 : 3.4; d.spread *= c == "shotgun" ? 0.62 : 0.6; d.noise *= 1.7;
             double k = c == "assault" ? 0.95 : c == "smg" ? 0.6 : c == "pistol" ? 1.9 : c == "shotgun" ? 4.2 : d.rpm > 100 ? 2.4 : 5; string b = d.@base; k *= b == "aks74u" ? 1.12 : b == "m4" ? 0.84 : b == "ppsh" ? 1.05 : b == "mp5" ? 0.8 : b == "glock" ? 0.82 : b == "saiga" ? 0.9 : 1; d.recoil = Math.Round(k * (1.07 - d.tier * 0.07), 2);
+            d.ads = c == "pistol" ? 0.15 : c == "smg" ? 0.19 : c == "sniper" ? 0.34 : 0.25; d.draw = c == "pistol" ? 0.36 : c == "smg" ? 0.42 : c == "sniper" ? 0.58 : 0.48;
         }
         /// <summary>Отпечаток таблиц. У клиента и сервера он должен совпадать.</summary>
         public static uint Hash { get; private set; }
@@ -100,6 +108,7 @@ namespace S20.Sim
                     silent = v.B("silent"), seal = v.B("seal"),
                 };
                 if (v.Has("buff")) { d.buff = new Dictionary<string, double>(); foreach (var b in v["buff"].obj) d.buff[b.k] = b.v.num; }
+                if (d.cat == "mod") { d.kind = v.S("kind"); d.fits = v.Strings("fits"); d.fx = new Dictionary<string, double>(); foreach (var b in v["fx"].obj) d.fx[b.k] = b.v.num; d.zoom = d.fx.TryGetValue("zoom", out double z) ? z : 0; foreach (var c in d.fits) modSlots.Add(d.slot + c); if (!modKinds.Contains(d.kind)) modKinds.Add(d.kind); }
                 if (d.cat == "weapon") FirstPerson(d); d.index = itemList.Count; items[d.id] = d; itemList.Add(d);
                 if (!byCat.TryGetValue(d.cat, out var pool)) byCat[d.cat] = pool = new List<ItemDef>[7];
                 (pool[d.tier] ??= new List<ItemDef>()).Add(d);
@@ -138,6 +147,7 @@ namespace S20.Sim
                 var c = e.v.Nums("c"); var b = e.v.Nums("b"); var off = e.v.Nums("off");
                 props[e.k] = c != null ? new PropSpec { round = true, r = c[0], h = c[1] } : new PropSpec { hx = b[0], hy = b[1], h = b[2], ox = off?[0] ?? 0, oy = off?[1] ?? 0 };
             }
+            if (r.Has("MOD_LOOT")) foreach (var e in r["MOD_LOOT"].obj) modLoot[e.k] = e.v.num;
             foreach (var e in r["CONT_SIZE"].obj) contSize[e.k] = new[] { e.v[0].num, e.v[1].num, e.v[2].num };
             Ready = true;
         }
@@ -171,6 +181,12 @@ namespace S20.Sim
             for (int i = 0; i < count; i++) { string cat = rng.Weighted(c.cats); var it = RollCat(rng, cat, RollTier(rng, areaTier + c.boost * 0.6)); if (it != null) o.Add(it); }
             if (rng.Chance(c.note >= 0 ? c.note : noteChance)) o.Add(new Roll { note = rng.Int(0, notes.Count - 1) });
             return o;
+        }
+        /// <summary>Обвесы в ящике или на теле. Бросаются отдельно от остальной добычи: та сверяется с браузерной версией, где обвесов нет.</summary>
+        public static IEnumerable<Roll> RollMods(Rng rng, string key, double tier)
+        {
+            if (!modLoot.TryGetValue(key, out double p)) yield break; if (containers.TryGetValue(key, out var c)) tier += c.boost * 0.6;
+            for (; rng.Chance(p); p *= 0.5) { int t = Math.Max(2, RollTier(rng, tier)); string kind = rng.Pick(modKinds); yield return new Roll { id = rng.Pick(byCat["mod"][t].FindAll(d => d.kind == kind)).id }; }
         }
         public static List<Roll> RollBody(Rng rng, string key)
         {

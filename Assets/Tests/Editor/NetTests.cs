@@ -167,7 +167,7 @@ namespace S20.Tests
                 byte[] b; if (i % 3 == 0) { b = (byte[])ok.Clone(); for (int k = 0; k < 3; k++) b[rnd.Next(b.Length)] = (byte)rnd.Next(256); } else { b = new byte[rnd.Next(80)]; rnd.NextBytes(b); } var l = new Line(w, 0, 0, 0, i); if (i % 2 == 0) { var h = new Wr(); h.U16(Net.VERSION).U32(Data.Hash).Str("Мусор").Str("m"); w.lobby.Message(l, Msg.Hello, h.Done()); w.lobby.Message(l, Msg.Do, b); w.lobby.Fast(l, b); }
                 w.lobby.Message(l, kinds[rnd.Next(kinds.Length)], b); w.lobby.Fast(l, b); if (i % 50 == 0) w.lobby.Step(TICK); w.lobby.Leave(l); dropped++;
             }
-            foreach (var t in new[] { "move", "split", "unload", "drop", "use", "fold", "bind", "trade", "sort", "craft", "quest.take", "quest.done", "quest.drop", "interact", "join", "нет" }) foreach (string at in new[] { "a", "б" }) { Res r = null; a.n.Ask(new Cmd { t = t, a = at, id = at, key = at, trader = at, dest = at, i = -7, tier = -3 }, q => r = q); w.Run(0.4); Assert.IsNotNull(r, t); Assert.IsTrue(!r.ok || t == "bind" || t == "sort" || t == "quest.drop", t); } Assert.IsTrue(a.Play);
+            foreach (var t in new[] { "move", "split", "unload", "drop", "use", "fold", "mod", "unmod", "set.save", "set.name", "set.drop", "set.wear", "bind", "trade", "sort", "craft", "quest.take", "quest.done", "quest.drop", "interact", "join", "нет" }) foreach (string at in new[] { "a", "б" }) { Res r = null; a.n.Ask(new Cmd { t = t, a = at, id = at, key = at, trader = at, dest = at, i = -7, tier = -3 }, q => r = q); w.Run(0.4); Assert.IsNotNull(r, t); Assert.IsTrue(!r.ok || t == "bind" || t == "sort" || t == "quest.drop", t); } Assert.IsTrue(a.Play);
         }
         [Test] public void N11_Выход_через_окно()
         {
@@ -196,6 +196,19 @@ namespace S20.Tests
         {
             var w = new World(); var a = w.Join("Аня"); var b = w.Join("Боря"); w.Bar(a, b); w.Run(1); var A = w.Real(a); var B = w.Real(b); var room = w.Hall(a); SimTests.Place(room, B, A.x, A.y); w.Run(1); Assert.Less(U.Dist(A, B), 0.01, "стоят в одном месте"); double x = B.x, y = B.y; b.think = c => { c.I.my = 1; c.I.yaw = 1; }; w.Run(1); Assert.Greater(U.Dist(B.x, B.y, x, y), 1); Assert.Less(U.Dist(B, b.Me), 0.02 + Room.WALK * 0.2); Assert.AreEqual(0, b.M.fixes > 1 ? b.M.fixes : 0, b.M.lastFix);
         }
+        [Test] public void N16_Обвесы_и_гардероб_через_сервер()
+        {
+            var w = new World(5, Village) { lag = 0.1 }; var a = w.Join("Аня"); var b = w.Join("Боря"); w.Bar(a, b); var A = w.Real(a); A.p.equip["w1"] = new Item("m4_3") { mag = 30, magId = "ammo556_1" }; foreach (var id in new[] { "supp_assault_3", "xmag_assault_3", "optic_2", "holo_2" }) Inv.Give(A.p.stash, id); Inv.Give(A.p.pockets, "ammo556_1", 60); w.Run(1.5);
+            Res Put(string id) => a.n.Do(new Cmd { t = "mod", from = new Loc { c = "stash", uid = a.Me.p.stash.items.Find(o => o.id == id).uid }, to = new Loc { c = "equip", slot = "w1" } });
+            // Ставится сразу, не дожидаясь ответа, и сервер получает то же самое. Замена прицела возвращает прежний под тем же номером
+            foreach (var id in new[] { "supp_assault_3", "xmag_assault_3", "optic_2", "holo_2" }) { Assert.IsTrue(Put(id).ok, id); Assert.IsNotNull(a.Me.p.equip["w1"].mods); w.Run(0.05); } Assert.AreEqual(45, a.Me.p.equip["w1"].gun.mag); w.Run(1.5); A = w.Real(a); Assert.AreEqual(Bag(A.p), Bag(a.Me.p)); Assert.AreEqual("holo_2", A.p.equip["w1"].mods[3]); Assert.AreEqual(0, a.said.Count, string.Join("|", a.said));
+            Assert.AreEqual("supp_assault_3", b.M.room.players[a.n.id].p.equip["w1"].mods?[0], "обвесы видны другим"); Assert.IsFalse(a.n.Do(new Cmd { t = "unmod", from = new Loc { c = "equip", slot = "w1" }, slot = "grip" }).ok);
+            Res r = null; a.n.Ask(new Cmd { t = "set.save", i = -1, id = "Лес" }, q => r = q); w.Run(1); Assert.IsTrue(r.ok, r.msg); Assert.AreEqual("Лес", a.Me.p.sets.Single().name); Assert.AreEqual("xmag_assault_3", a.Me.p.sets[0].equip["w1"].mods[2]); Assert.AreEqual(0, b.Me.p.sets.Count);
+            // В рейде: магазин на 45, выстрел глушится у всех, картина клиента не расходится с сервером
+            w.ToRaid(a, b); Quiet(w, a); w.Run(1); Assert.AreEqual(1, a.Me.p.sets.Count); a.n.Act("slot", "w1"); a.n.Act("reload"); w.Run(4); Assert.AreEqual(45, a.Me.p.equip["w1"].mag); int fix = a.M.fixes; b.seen.Clear(); a.think = c => { c.I.fire = true; c.I.aim = w.clock % 2 > 1; c.I.my = 1; }; w.Run(4); a.think = c => { c.I.fire = c.I.aim = false; c.I.my = 0; }; w.Run(1); Assert.IsTrue(b.seen.Any(e => e.t == "shot" && e.who == a.n.id && e.silent)); Assert.LessOrEqual(a.M.fixes - fix, 3, a.M.lastFix); Assert.AreEqual(w.Real(a).p.equip["w1"].mag, a.Me.p.equip["w1"].mag);
+            // Погиб, вернулся в бар и собрал тот же комплект
+            w.Hall(a).Damage(w.Real(a), 999, new Hurt { kind = "burn" }); w.Run(1); a.n.Ask(new Cmd { t = "leave" }, null); w.Bar(a); w.Run(1); Assert.IsNull(a.Me.p.equip["w1"]); A = w.Real(a); A.p.money = 500000; Inv.Give(A.p.stash, "m4_3"); w.Run(1); a.said.Clear(); r = null; a.n.Ask(new Cmd { t = "set.wear", i = 0 }, q => r = q); w.Run(1); Assert.IsTrue(r.ok, r.msg); Assert.AreEqual("m4_3", a.Me.p.equip["w1"].id); Assert.AreEqual("holo_2", a.Me.p.equip["w1"].mods[3]); StringAssert.Contains("Не хватает", r.msg); Assert.AreEqual(Bag(w.Real(a).p), Bag(a.Me.p)); Assert.AreEqual(w.Real(a).p.money, a.Me.p.money, 1e-6);
+        }
         [Test] public void N15_Меню_разработчика_на_сервере()
         {
             // Без ключа сервер отказывает и ничего не меняет
@@ -213,6 +226,6 @@ namespace S20.Tests
             string sky = room.map.weather; a.line.dead = true; w.Run(1); w.Wait(() => a.Raid && !a.n.Lost && a.M.now > 0 && a.line.Open); w.Run(1); Assert.AreEqual(sky, a.R.map.weather); Assert.AreEqual(15, (int)a.Me.cheat); Assert.IsTrue(a.R.exitsOpen);
         }
         static string Trader(string id) => Data.traders.First(t => t.Value.stock.Any(s => s.id == id)).Key;
-        static string Bag(Profile p, bool uid = true) { string G(Grid g) => string.Join(",", g.items.Select(I)); string I(Item o) => o == null ? "-" : $"{o.id}*{o.n}@{o.x}.{o.y}.{o.r}{(uid ? o.uid : "")}{(o.grid != null ? "[" + G(o.grid) + "]" : "")}"; return G(p.stash) + "|" + G(p.pockets) + "|" + string.Join(",", Profile.SLOTS.Select(s => I(p.equip[s]))); }
+        static string Bag(Profile p, bool uid = true) { string G(Grid g) => string.Join(",", g.items.Select(I)); string I(Item o) => o == null ? "-" : $"{o.id}*{o.n}@{o.x}.{o.y}.{o.r}{(uid ? o.uid : "")}{(o.mods != null ? "(" + string.Join("+", o.mods) + ")" : "")}{(o.grid != null ? "[" + G(o.grid) + "]" : "")}"; return G(p.stash) + "|" + G(p.pockets) + "|" + string.Join(",", Profile.SLOTS.Select(s => I(p.equip[s]))); }
     }
 }

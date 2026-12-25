@@ -10,6 +10,8 @@ import { surface, groundDetail, sprite } from '/src/client/gfx/textures.js';
 import { Icons } from '/src/client/gfx/icons.js';
 import { GLYPH } from '/src/client/ui/dom.js';
 import { ITEMS, WEAPON_BASES } from '/src/shared/data/items.js';
+import { gun, magazine, attachments, modIcon, whole } from '/guns.mjs';
+import { barProps } from '/bar-props.mjs';
 import { ENEMIES } from '/src/shared/data/world.js';
 import { CONTAINERS } from '/src/shared/data/loot.js';
 import { generateRaid, generateBar } from '/src/sim/mapgen.js';
@@ -64,6 +66,8 @@ async function props() {
   for (const t of [...Object.keys(CONTAINERS), 'ground']) for (const o of [0, 1]) B.add(`cont|${t}|${o}`, contGeometry(t, o)); for (let t = 1; t < 6; t++) B.add(`packdrop|${t}`, packGeometry(t));
   B.meta = { signs: special }; await B.save('Models/props'); for (let i = 0; i < texts.length; i++) await save(`Signs/sign${i}.png`, await png(texts[i]));
 }
+/** Обстановка бара, которой нет в браузерной версии. */
+async function extra() { const B = new Pack(); for (const [k, g] of barProps()) B.add(k, g); await B.save('Models/extra'); }
 async function actors() {
   const B = new Pack(), put = (k, G) => { for (const n in G) if (Array.isArray(G[n])) G[n].forEach((g, i) => B.add(`${k}|${n}${i}`, g)); else B.add(`${k}|${n}`, G[n]); };
   put('bare|1|0', bareOutfit()); for (let t = 1; t < 6; t++) { put(`combat|${t}|0`, outfit('combat', t, 0)); put(`science|${t}|0`, outfit('science', t, 0)); }
@@ -72,8 +76,16 @@ async function actors() {
   for (const k of FOLK) put(`${k}|1|0`, outfit(k, 1, 0));
   for (const k of ['dog', 'hog']) { const q = new Quadruped(k); B.add(`quad|${k}|body`, q.body.geometry); B.add(`quad|${k}|head`, q.head.geometry); B.add(`quad|${k}|jaw`, q.jaw.geometry); B.add(`quad|${k}|tail`, q.tail.geometry); B.add(`quad|${k}|leg`, q.legs[0][0].geometry); B.add(`quad|${k}|shin`, q.legs[0][1].geometry); }
   for (const id in ITEMS) if (ITEMS[id].cat === 'artifact' || ITEMS[id].cat === 'quest') B.add(`item|${id}`, itemModel(ITEMS[id]).geometry());
-  const guns = {}; for (const id in ITEMS) { const d = ITEMS[id]; if (d.cat !== 'weapon' && d.cat !== 'knife') continue; const m = weaponModel(d.base, d.tier); B.add(`gun|${d.base}|${d.tier}`, m.geometry()); guns[`${d.base}|${d.tier}`] = { grip: m.meta.grip, fore: m.meta.fore || null, mag: m.meta.mag || null, muzzle: m.meta.muzzle || null, laser: m.meta.laser || null, pistol: !!m.meta.pistol, knife: !!m.meta.knife }; }
-  B.meta = { guns }; await B.save('Models/actors');
+  await B.save('Models/actors');
+}
+/** Оружие деталями и обвесы. ПМ и ножи берутся из браузерной версии целиком. */
+async function guns() {
+  const B = new Pack(), guns = {}, mods = {}; for (const id in ITEMS) {
+    const d = ITEMS[id], k = `${d.base}|${d.tier}`; if (d.cat !== 'weapon' && d.cat !== 'knife') continue; const g = gun(d.base, d.tier);
+    if (!g) { const m = weaponModel(d.base, d.tier); B.add('gun|' + k, m.geometry()); guns[k] = { ...m.meta, laser: m.meta.laser }; continue; }
+    B.add('gun|' + k, g.body.geometry()); for (const n of ['iron', 'dev', 'plate']) if (g[n]) B.add(`${n}|${k}`, g[n].geometry()); const m = magazine(d.base, 'stock', d.tier); if (m) B.add('stock|' + k, m.geometry()); guns[k] = g.meta;
+  }
+  for (const [k, m] of attachments()) { B.add(k, m.geometry()); if (Object.keys(m.meta).length) mods[k] = m.meta; } B.meta = { guns, mods }; await B.save('Models/guns');
 }
 async function textures() {
   const metres = {}, put = async (t, name) => { const { data, width: W, height: H } = t.image, c = canvas(W, H), g = c.getContext('2d'), im = g.createImageData(W, H); for (let y = 0; y < H; y++) im.data.set(data.subarray(y * W * 4, (y + 1) * W * 4), (H - 1 - y) * W * 4); g.putImageData(im, 0, 0); await save(name, await png(c)); };
@@ -82,10 +94,17 @@ async function textures() {
   for (const k in GLYPH) { const c = canvas(64, 64), g = c.getContext('2d'); g.scale(64 / 24, 64 / 24); g.fillStyle = '#fff'; g.fill(new Path2D(GLYPH[k]), 'evenodd'); await save(`Glyphs/${k}.png`, await png(c)); }
   log('Поверхности, спрайты и знаки сохранены');
 }
+/** Иконки обвесов и чистых стволов. */
+async function gunicons() {
+  const I = new Icons(); let n = 0; const put = async (id, g, w, h) => { const u = I.shoot(g, w, h, 0.88, 96), im = new Image(w * 48, h * 48); im.src = u; im.title = id; im.style.cssText = 'background:#4a4f52;margin:2px'; document.body.append(im); await save(`Icons/${id}.png`, await (await fetch(u)).blob()); n++; };
+  for (const id in ITEMS) { const d = ITEMS[id]; if (d.cat !== 'weapon' || !gun(d.base, d.tier)) continue; const g = new THREE.Group(); for (const [p, x, y] of whole(d.base, d.tier)) { const m = new THREE.Mesh(p.geometry(), I.mat); m.position.set(x, y, 0); g.add(m); } g.rotation.set(0.16, -0.24, 0); await put(id, g, d.w, d.h); }
+  const all = await (await fetch('/data.json')).json(); for (const id in all.ITEMS) { const d = all.ITEMS[id]; if (d.cat !== 'mod') continue; const [p, r] = modIcon(d), g = new THREE.Group(); g.add(new THREE.Mesh(p.geometry(), I.mat)); g.rotation.set(...r); await put(id, g, d.w, d.h); } log(`Иконок оружия и обвесов ${n}`);
+}
 async function icons() {
-  const I = new Icons(); let n = 0; for (const id in ITEMS) { const d = ITEMS[id], u = I.shoot(I.model(d), d.w, d.h, d.cat === 'armor' ? 0.97 : 0.88, 96); await save(`Icons/${id}.png`, await (await fetch(u)).blob()); n++; }
+  const I = new Icons(); let n = 0; for (const id in ITEMS) { const d = ITEMS[id]; if (d.cat === 'weapon' && gun(d.base, d.tier)) continue; const u = I.shoot(I.model(d), d.w, d.h, d.cat === 'armor' ? 0.97 : 0.88, 96); await save(`Icons/${id}.png`, await (await fetch(u)).blob()); n++; }
   const shot = async (g, name, ...a) => save(name, await (await fetch(I.shoot(g, ...a))).blob());
   for (const k of FOLK) { const f = new Humanoid({ kind: k, mat: I.mat }); f.update(0.016, { x: 0, y: 0, yaw: 0, speed: 0 }); const w = new THREE.Group(); f.root.rotation.y = 0; w.add(f.root); w.rotation.set(0.05, -1.05, 0); await shot(w, `Portraits/${k}.png`, 2, 2, 1, 160, [1.75, 0.44]); }
   log(`Иконок ${n}, портретов ${FOLK.length}`);
 }
-try { await props(); await actors(); await textures(); await icons(); log('Готово'); } catch (e) { log('Ошибка: ' + (e.stack || e)); }
+const only = new URL(location.href).searchParams.get('only')?.split(','); if (!only) log('Что выгружать: /export?only=props,extra,actors,guns,textures,icons,gunicons');
+try { for (const f of [props, extra, actors, guns, textures, icons, gunicons]) if (only?.includes(f.name)) await f(); if (only) log('Готово'); } catch (e) { log('Ошибка: ' + (e.stack || e)); }

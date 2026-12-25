@@ -8,9 +8,11 @@ namespace S20.Sim.Net
     public static class Net
     {
         /// <summary>Меняется вместе с форматом сообщений или правилами: старый клиент к новому серверу не подключится.</summary>
-        public const int VERSION = 2, PORT = 7979, SEATS = 6, NICK_MIN = 2, NICK_MAX = 16;
+        public const int VERSION = 3, PORT = 7979, SEATS = 6, NICK_MIN = 2, NICK_MAX = 16;
         /// <summary>Снимок мира уходит раз в столько тактов. Чужие фигуры показываются с отставанием LAG секунд, чтобы потерянный снимок не дёргал картинку.</summary>
         public const int SNAP_EVERY = 2; public const double LAG = 0.1, BACK_MAX = 0.4;
+        /// <summary>Сколько частей в Part.</summary>
+        public const int PARTS = 5;
         /// <summary>Больше этого в один пакет UDP не кладём: дальше его начнут резать на части.</summary>
         public const int DATAGRAM = 1200;
 
@@ -45,7 +47,7 @@ namespace S20.Sim.Net
     /// <summary>Виды сообщений. Первые три знает только слой связи.</summary>
     public enum Msg { Ping = 1, Pong, Fast, Hello = 10, Ready, Do, Bye, Welcome = 20, Refuse, Place, Full, Crew, Npcs, Conts, Events, Part, Result, Queue, Say, State }
     /// <summary>Части личного состояния, которые сервер присылает заново, когда они изменились.</summary>
-    public enum Part { Bags, Stash, Stats, Self }
+    public enum Part { Bags, Stash, Stats, Self, Sets }
 
     /// <summary>Ввод игрока за один такт. Клиент двигает по нему себя сразу, сервер повторяет тот же шаг у себя.</summary>
     public struct Inp

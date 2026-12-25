@@ -12,13 +12,6 @@ namespace S20.Client
     public struct Pose { public double x, y, z, yaw, vx, vy, speed; /// <summary>Наклон оружия вверх, присед от 0 до 1, наклон в сторону.</summary>
         public float pitch, crouch, lean; public float reload, fireT, meleeT, hurtT, hunch, headTilt, wind, fall; public bool sprint, dead, crawl, beast, using_, sit; /// <summary>Поворот головы в сторону собеседника.</summary>
         public float look; }
-    /// <summary>Точки оружия в сантиметрах модели.</summary>
-    public sealed class GunMeta
-    {
-        public Vector2 grip, fore, mag; public Vector3? muzzle, laser; public bool pistol, knife;
-        public GunMeta(J j) { Vector3 V(string k) { var a = j[k].arr; return new Vector3((float)a[0].num, (float)a[1].num, a.Count > 2 ? (float)a[2].num : 0); } bool H(string k) => j.Has(k) && j[k]?.arr != null; grip = V("grip"); fore = H("fore") ? (Vector2)V("fore") : grip; mag = H("mag") ? (Vector2)V("mag") : grip; if (H("muzzle")) muzzle = V("muzzle"); if (H("laser")) laser = V("laser"); pistol = j.B("pistol"); knife = j.B("knife"); }
-    }
-
     /// <summary>Общее у людей и зверей: корень, узлы скелета, прозрачность тени.</summary>
     public abstract class Rig
     {
@@ -85,7 +78,7 @@ namespace S20.Client
         readonly Node tilt, hips, upper, lower, pelvis, torso, head, gun, gunMesh, pack; readonly Node[] uarm = new Node[2], farm = new Node[2], hand = new Node[2], thigh = new Node[2], shin = new Node[2], foot = new Node[2];
         /// <summary>Ход шага в полных циклах: к нему привязано покачивание камеры.</summary>
         public float Stride => phase / TAU;
-        float phase, size, hy = HIP, avg = HIP, bank, dead, legYaw, time, backOff, pSprint, pCrouch, pReload, pRun; double? yaw0; string outfitKey, gunKey = ""; int packTier; readonly float[][] sole = { new float[6], new float[6] };
+        float phase, size, hy = HIP, avg = HIP, bank, dead, legYaw, time, backOff, pSprint, pCrouch, pReload, pRun; double? yaw0; string outfitKey; GunKit kit; int packTier; readonly float[][] sole = { new float[6], new float[6] };
 
         public Humanoid(Lib lib, Material mat, Transform parent, string kind = "bare", int tier = 1, int v = 0, float scale = 1) : base(lib, mat, parent, "Фигура", SCALE * scale)
         {
@@ -106,10 +99,10 @@ namespace S20.Client
             backOff = kind == "combat" && tier == 5 ? -.17f : kind == "combat" && tier == 4 ? -.06f : kind == "science" && tier >= 4 ? -.14f : kind == "science" && tier == 3 ? -.1f : 0;
         }
         public void SetPack(int tier) { if (packTier == tier) return; packTier = tier; pack.mr.enabled = tier > 0; if (tier > 0) pack.mf.sharedMesh = lib.actors.Get("pack|" + tier); }
-        public void SetGun(string b, int tier)
+        public void SetGun(ItemDef d, string[] mods = null)
         {
-            string k = b != null ? b + "|" + tier : ""; if (gunKey == k) return; gunKey = k; gunMesh.mr.enabled = b != null; meta = null; if (b == null) return;
-            gunMesh.mf.sharedMesh = lib.actors.Get("gun|" + k); meta = new GunMeta(lib.actors.meta["guns"][k]); gunMesh.pos = new Vector3(-meta.grip.x * GS, -meta.grip.y * GS, 0); // рукоять модели совмещается с началом группы оружия
+            var k = d != null ? lib.Gun(d, mods) : null; if (kit == k) return; kit = k; gunMesh.mr.enabled = k != null; meta = k?.meta; if (k == null) return;
+            gunMesh.mf.sharedMesh = k.All; gunMesh.pos = new Vector3(-meta.grip.x * GS, -meta.grip.y * GS, 0); // рукоять модели совмещается с началом группы оружия
         }
         public bool GunShown => gunMesh.mr.enabled;
         /// <summary>Мировая точка модели оружия, координаты в сантиметрах модели.</summary>

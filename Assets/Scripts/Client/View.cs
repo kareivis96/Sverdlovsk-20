@@ -85,7 +85,7 @@ namespace S20.Client
             bool on = hands.Scoped || warm > 0; if (warm > 0) warm--; world.lens = on ? scope : null; if (scope.enabled != on) { scope.enabled = on; if (!on) Shader.SetGlobalFloat("_S20Lens", 1e6f); } if (!on) { hands.Picture(pic, false); return; }
             int n = Mathf.Clamp(Mathf.RoundToInt(Screen.height * Sight.SIZE * 1.2f), 256, 1536); if (!pic || pic.width != n) { if (pic) { scope.targetTexture = null; pic.Release(); UnityEngine.Object.Destroy(pic); } pic = new RenderTexture(n, n, 24, RenderTextureFormat.DefaultHDR) { name = "Картинка в прицеле", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp }; }
             scope.targetTexture = pic; scope.aspect = 1; scope.clearFlags = cam.clearFlags; scope.backgroundColor = cam.backgroundColor; float z = hands.Scoped ? hands.sight.zoom : 4, t = Mathf.Tan(v * Mathf.Deg2Rad / 2) * Sight.SIZE / z; scope.fieldOfView = 2 * Mathf.Atan(t) * Mathf.Rad2Deg; World.Cull(scope, z);
-            Shader.SetGlobalFloat("_S20Lens", .5f / t + .5f / Mathf.Tan(fov * Mathf.Deg2Rad / 2)); hands.Picture(pic, hands.def?.tier >= 4 || night || dark > .5f);
+            Shader.SetGlobalFloat("_S20Lens", .5f / t + .5f / Mathf.Tan(fov * Mathf.Deg2Rad / 2)); hands.Picture(pic, hands.sight.lit || night || dark > .5f);
         }
 
         ColorAdjustments adj; float expo, bright; /// <summary>Яркость из настроек, от −1 до 1.</summary>
@@ -97,7 +97,7 @@ namespace S20.Client
         public void Load(Room r)
         {
             Clear(); room = r; V3.land = r.map.land; bar = r.kind == "bar"; { var inf = r.map.areas?.Find(a => a.infected); Shader.SetGlobalVector("_S20Inf", inf != null ? new Vector4((float)inf.x, -(float)inf.y, (float)inf.r, 1) : Vector4.zero); }
-            if (r.map.act != null) foreach (var a in r.map.act) if (a.npc != null) { var n = a.npc; var m = Lib.New("Actor"); var h = new Humanoid(lib, m, root, n.outfit, Math.Max(1, n.tier)); if (n.pack > 0) h.SetPack(n.pack); if (n.gun != null) h.SetGun(n.gun, n.gunTier); folk.Add(new Still { n = n, a = new Actor { rig = h, mat = m }, t = UnityEngine.Random.value * 9 }); }
+            if (r.map.act != null) foreach (var a in r.map.act) if (a.npc != null) { var n = a.npc; var m = Lib.New("Actor"); var h = new Humanoid(lib, m, root, n.outfit, Math.Max(1, n.tier)); if (n.pack > 0) h.SetPack(n.pack); if (n.gun != null) h.SetGun(Data.items[n.gun + "_" + n.gunTier]); folk.Add(new Still { n = n, a = new Actor { rig = h, mat = m }, t = UnityEngine.Random.value * 9 }); }
             world = new World(r.map, lib, root); SetWeather(); World.Cull(cam, 1); warm = r.kind == "bar" ? 0 : 3;
             frame = 0; shake = dip = dipV = roll = flash = deadT = 0; flinch = default; later.Clear(); foreach (var n in r.npcs) if (n.dead) later.Add((time + .1, n.x + .3, n.y + .2, 1.9f, n)); // после возврата в рейд
             lamps = r.map.lights.Select(l => new Lamp { l = l, c = Fx.Lin(V3.Hex(l.color)), ph = UnityEngine.Random.value * 9 }).ToList(); fires.Clear(); fires.AddRange(r.map.props.Where(p => p.t == "fire")); hands.root.gameObject.SetActive(!title);
@@ -120,11 +120,11 @@ namespace S20.Client
             else if (n.d.rig == "dog" || n.d.rig == "hog") a.rig = new Quadruped(lib, m, root, n.d.rig);
             else if (n.d.outfit == "double") { var ar = n.kit?.armor != null ? Data.items[n.kit.armor] : Data.items["combat_5"]; var h = new Humanoid(lib, m, root, ar.@base, ar.tier, 0, k); if (n.kit?.pack != null) h.SetPack(Data.items[n.kit.pack].tier); a.rig = h; } // Дублёр одет в то, что вы потеряли
             else a.rig = new Humanoid(lib, m, root, n.d.outfit, n.d.tier, n.nid % 3, k);
-            if (n?.gun != null) a.man?.SetGun(n.gun.@base, n.gun.tier); actors[e.id] = a; return a;
+            if (n?.gun != null) a.man?.SetGun(n.gun); actors[e.id] = a; return a;
         }
         static void Dress(Actor a, Player e)
         {
-            var q = e.p.equip; string k = e.active + q["armor"]?.id + q["pack"]?.id + q[e.active]?.id; if (a.dress == k) return; a.dress = k; var ar = q["armor"]?.d; var g = q[e.active]?.d; var h = a.man; if (ar != null) h.SetOutfit(ar.@base, ar.tier); else h.SetOutfit("bare"); h.SetPack(q["pack"]?.d.tier ?? 0); h.SetGun(g?.@base, g?.tier ?? 0);
+            var q = e.p.equip; string k = e.active + q["armor"]?.id + q["pack"]?.id + q[e.active]?.id + string.Join("+", q[e.active]?.mods ?? Array.Empty<string>()); if (a.dress == k) return; a.dress = k; var ar = q["armor"]?.d; var h = a.man; if (ar != null) h.SetOutfit(ar.@base, ar.tier); else h.SetOutfit("bare"); h.SetPack(q["pack"]?.d.tier ?? 0); h.SetGun(q[e.active]?.d, q[e.active]?.mods);
         }
         void PoseOf(Actor a, Ent e, float dt, double al)
         {

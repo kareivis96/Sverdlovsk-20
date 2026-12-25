@@ -22,7 +22,7 @@ namespace S20.Sim
 
     public sealed class Derived { public double prot, anom, weight, cap, over, speed, stam, regen, aim; public bool seal; public int quick; }
 
-    public sealed class Profile
+    public sealed partial class Profile
     {
         public static readonly string[] SLOTS = { "armor", "w1", "w2", "knife", "pack" };
         public const int QUICK_MAX = 6;
@@ -35,19 +35,21 @@ namespace S20.Sim
         public List<int> notes = new List<int> { 0 }; public LostKit lost;
         public List<QuestState> active = new List<QuestState>(); public Dictionary<string, int> done = new Dictionary<string, int>(); public List<string> offer = new List<string> { "roll", "dogs", "tomato" };
         public int raids, outs, deaths, kills; public double earned;
+        /// <summary>Комплекты из гардероба.</summary>
+        public List<Preset> sets = new List<Preset>();
 
         public Profile Clone()
         {
             var p = (Profile)MemberwiseClone();
             p.stash = stash.Clone(); p.pockets = pockets.Clone(); p.equip = equip.ToDictionary(e => e.Key, e => e.Value?.Clone()); p.quick = (string[])quick.Clone();
             p.craft = new Dictionary<string, double>(craft); p.notes = new List<int>(notes);
-            p.active = active.Select(a => new QuestState { id = a.id, prog = a.prog }).ToList(); p.done = new Dictionary<string, int>(done); p.offer = new List<string>(offer);
+            p.active = active.Select(a => new QuestState { id = a.id, prog = a.prog }).ToList(); p.done = new Dictionary<string, int>(done); p.offer = new List<string>(offer); p.sets = new List<Preset>(sets);
             return p;
         }
         void Assign(Profile c)
         {
             money = c.money; energy = c.energy; energyAt = c.energyAt; bench = c.bench; stash = c.stash; pockets = c.pockets; equip = c.equip; quick = c.quick; craft = c.craft; notes = c.notes; lost = c.lost;
-            active = c.active; done = c.done; offer = c.offer; raids = c.raids; outs = c.outs; deaths = c.deaths; kills = c.kills; earned = c.earned;
+            active = c.active; done = c.done; offer = c.offer; raids = c.raids; outs = c.outs; deaths = c.deaths; kills = c.kills; earned = c.earned; sets = c.sets;
         }
 
         public static Profile Create(double now = -1)
@@ -65,11 +67,13 @@ namespace S20.Sim
         public static readonly double[] CRAFT_REQ = { 0, 120, 360, 1000, 2700, 6000 }, CRAFT_FAME = { 0, 40, 90, 200, 450, 1000 };
         public const int MASTERY_MAX = 10;
 
+        /// <summary>С какого уровня начинается ветка: у обвесов новичкового нет, и опытный открыт сразу.</summary>
+        public static int First(string key) { if (Data.recipes.TryGetValue(key, out var r)) for (int t = 1; t < 6; t++) if (r.@out[t]?.Length > 0) return t; return 1; }
         public NodeInfo Node(string key, int tier)
         {
             craft.TryGetValue(key + ":" + tier, out double fame); craft.TryGetValue(key + ":" + (tier - 1), out double prev);
             double req = CRAFT_REQ[tier]; bool isDone = fame >= req;
-            return new NodeInfo { fame = fame, req = req, open = tier == 1 || prev >= CRAFT_REQ[tier - 1], done = isDone, mastery = isDone ? Math.Min(MASTERY_MAX, (int)Math.Floor((fame - req) / (req * 0.4))) : 0 };
+            return new NodeInfo { fame = fame, req = req, open = tier <= First(key) || prev >= CRAFT_REQ[tier - 1], done = isDone, mastery = isDone ? Math.Min(MASTERY_MAX, (int)Math.Floor((fame - req) / (req * 0.4))) : 0 };
         }
         public Up AddFame(string key, int tier, double amount)
         {
@@ -286,7 +290,7 @@ namespace S20.Sim
         }
 
         /* ---------- Торговля ---------- */
-        public static double SellPrice(string trader, Item it) { var t = Data.traders[trader]; return !t.buys.Contains(it.d.cat) || it.d.price == 0 ? 0 : Math.Max(1, Math.Floor(it.d.price * t.buyRate)); }
+        public static double SellPrice(string trader, Item it) { var t = Data.traders[trader]; return !t.buys.Contains(it.d.cat) || it.d.price == 0 ? 0 : Math.Max(1, Math.Floor(it.d.price * t.buyRate)) + (it.mods != null ? it.mods.Sum(m => m == null ? 0 : Math.Floor(Data.items[m].price * t.buyRate)) : 0); }
         /// <summary>Сделка проходит целиком или не проходит.</summary>
         public Res Trade(string trader, List<(string id, int n)> buy, List<(string c, string uid, int n)> sell, string dest = "pack")
         {

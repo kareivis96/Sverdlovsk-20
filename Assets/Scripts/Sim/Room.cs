@@ -141,16 +141,19 @@ namespace S20.Sim
         /* ---------- Команды игрока ---------- */
         public void SelectSlot(Player pl, string slot)
         {
-            if (pl.dead || pl.p.equip[slot] == null || pl.active == slot) return;
-            pl.active = slot; pl.reload = null; CancelUse(pl); pl.strike = 0; pl.ads = 0; pl.queued = false; pl.cd = Math.Max(pl.cd, 0.45); Emit(new Ev { t = "swap", who = pl.id, x = pl.x, y = pl.y });
+            var to = pl.p.equip[slot]; if (pl.dead || to == null || pl.active == slot) return;
+            pl.active = slot; pl.reload = null; CancelUse(pl); pl.strike = 0; pl.ads = 0; pl.queued = false; pl.cd = Math.Max(pl.cd, DrawTime(to)); Emit(new Ev { t = "swap", who = pl.id, x = pl.x, y = pl.y });
         }
+
+        /// <summary>За сколько секунд предмет оказывается в руках после выбора слота.</summary>
+        public static double DrawTime(Item it) => it.d.cat == "weapon" ? it.gun.draw : 0.4;
 
         public void StartReload(Player pl)
         {
-            var it = Weapon(pl); if (pl.dead || it == null || it.d.cat != "weapon" || pl.reload != null || pl.climb != null || it.mag >= it.d.mag) return;
+            var it = Weapon(pl); if (pl.dead || it == null || it.d.cat != "weapon" || pl.reload != null || pl.climb != null || it.mag >= it.gun.mag) return;
             string best = PickAmmo(pl, it);
             if (best == null) { if (pl.dryT <= 0) { Emit(new Ev { t = "noammo", who = pl.id }); pl.dryT = 1.2; } return; }
-            pl.reload = new ReloadState { total = it.d.reload, ammo = best }; CancelUse(pl); Emit(new Ev { t = "reload", who = pl.id, x = pl.x, y = pl.y, dur = it.d.reload });
+            pl.reload = new ReloadState { total = it.gun.reload, ammo = best }; CancelUse(pl); Emit(new Ev { t = "reload", who = pl.id, x = pl.x, y = pl.y, dur = it.gun.reload });
         }
         /// <summary>Тот же тип, что в магазине, если он есть в сумке; иначе лучший из имеющихся.</summary>
         static string PickAmmo(Player pl, Item it)
@@ -162,9 +165,9 @@ namespace S20.Sim
         void FinishReload(Player pl)
         {
             var it = Weapon(pl); var g = pl.p.Bags(); string id = pl.reload.ammo;
-            if (mirror) { int was = it.magId == id ? it.mag : 0; it.mag = Math.Min(it.d.mag, was + Inv.Count(g, o => o.id == id)); it.magId = id; pl.reload = null; return; } // сумку пересчитает сервер
+            if (mirror) { int was = it.magId == id ? it.mag : 0; it.mag = Math.Min(it.gun.mag, was + Inv.Count(g, o => o.id == id)); it.magId = id; pl.reload = null; return; } // сумку пересчитает сервер
             if (it.magId != id && it.mag > 0) { Inv.Give(g, it.magId, it.mag); it.mag = 0; }
-            int need = it.d.mag - it.mag, left = Inv.Consume(g, id, need); it.mag += need - left; it.magId = id; pl.reload = null;
+            int need = it.gun.mag - it.mag, left = Inv.Consume(g, id, need); it.mag += need - left; it.magId = id; pl.reload = null;
         }
         public void UseQuick(Player pl, int i) { if (pl.dead || i < 0 || i >= pl.p.Derive(pl.buffs).quick || i >= pl.p.quick.Length) return; if (pl.p.quick[i] != null) UseItem(pl, pl.p.quick[i]); }
         /// <summary>Начинает применять вещь. it и cont заданы, когда игрок выбрал стопку в сетке: своей, ящика или тела.</summary>
@@ -299,7 +302,7 @@ namespace S20.Sim
             if (st.regen != 0) pl.hp = Math.Min(100, pl.hp + st.regen * dt);
             foreach (var b in pl.buffs) b.t -= dt; pl.buffs.RemoveAll(b => b.t <= 0);
             if (pl.burn > 0) { pl.burn -= dt; Damage(pl, 5 * dt, new Hurt { kind = "burn" }); }
-            var held = Weapon(pl)?.d; bool raise = i.aim && held != null && held.cat != "knife" && !pl.sprint && pl.climb == null && pl.use == null && pl.cd < 0.4 + (pl.fireT < 2 ? 9 : 0) && pl.reload == null && kind != "bar";
+            var held = Weapon(pl)?.gun; bool raise = i.aim && held != null && held.cat != "knife" && !pl.sprint && pl.climb == null && pl.use == null && pl.cd < 0.4 + (pl.fireT < 2 ? 9 : 0) && pl.reload == null && kind != "bar";
             pl.ads = U.Clamp(pl.ads + (raise ? dt : -dt) / AdsTime(held), 0, 1); pl.cone = Cone(pl, st); if (i.fire && !pl.held) pl.queued = true; if (!i.fire && pl.cd > 0.16) pl.queued = false;
             if ((i.fire || pl.queued) && kind != "bar") Attack(pl, st); pl.held = i.fire; if (pl.strike > 0 && (pl.strike -= dt) <= 0) Stab(pl);
             if (pl.open != null && U.Dist(pl, pl.open) > 3.4) { pl.open = null; Emit(new Ev { t = "closeloot", who = pl.id }); }
@@ -364,13 +367,13 @@ namespace S20.Sim
             if (side != 0) { double free = space.Cast(pl.x, pl.y, pl.z + U.Lerp(EYE, EYE_LOW, pl.crouch) - 0.1, -Math.Sin(pl.yaw) * side, Math.Cos(pl.yaw) * side, 0, LEAN + 0.2) - 0.2; want = side * Math.Min(Math.Abs(want), Math.Max(0, free)); if (Math.Abs(pl.lean) > Math.Max(0, free)) pl.lean = side * Math.Max(0, free); }
             double st = dt * LEAN * 6; pl.lean += U.Clamp(want - pl.lean, -st, st);
         }
-        static double AdsTime(ItemDef d) => d == null ? 0.2 : d.cls == "pistol" ? 0.15 : d.cls == "smg" ? 0.19 : d.cls == "sniper" ? 0.34 : 0.25;
+        static double AdsTime(ItemDef d) => d == null ? 0.2 : d.ads > 0 ? d.ads : 0.25;
         /// <summary>Огонь очередями. Остальное оружие стреляет один раз на нажатие.</summary>
         public static bool Auto(ItemDef d) => d.cls == "smg" || d.cls == "assault" || d.id == "glock_5";
         /// <summary>Разброс в эту секунду. От бедра зависит от движения и стойки, через прицел остаётся малая часть.</summary>
         double Cone(Player pl, Derived st)
         {
-            var it = Weapon(pl); if (it == null || it.d.cat != "weapon") return 0; string c = it.d.cls; double s = it.d.spread, move = 1 + Math.Min(1.4, pl.speed / WALK) * 0.75 + (pl.air ? 1.2 : 0), hip = s * (c == "sniper" ? 5 : 1) * move * U.Lerp(1, 0.8, pl.crouch), sight = s * (c == "shotgun" ? 0.85 : c == "sniper" ? 0.09 : 0.15) * (1 + (move - 1) * 0.6);
+            var it = Weapon(pl); if (it == null || it.d.cat != "weapon") return 0; var w = it.gun; string c = w.cls; double s = w.spread, move = 1 + Math.Min(1.4, pl.speed / WALK) * 0.75 + (pl.air ? 1.2 : 0), hip = s * (c == "sniper" ? 5 : 1) * move * U.Lerp(1, 0.8, pl.crouch), sight = s * w.aim * (c == "shotgun" ? 0.85 : c == "sniper" ? 0.09 : 0.15) * (1 + (move - 1) * 0.6);
             return (U.Lerp(hip, sight, U.Smooth(0.35, 1, pl.ads)) + pl.bloom * U.Lerp(1, 0.35, pl.ads)) * (1 - st.aim);
         }
         static double Bloom(string cls) => cls == "assault" ? 0.0045 : cls == "smg" ? 0.0035 : cls == "pistol" ? 0.007 : cls == "shotgun" ? 0.012 : 0.02;
@@ -383,9 +386,9 @@ namespace S20.Sim
                 pl.queued = false; pl.cd = it.d.rate; pl.meleeT = 0; pl.strike = STRIKE; Emit(new Ev { t = "slash", who = pl.id, x = pl.x, y = pl.y }); return;
             }
             if (!Auto(it.d) && !pl.queued) return; pl.queued = false;
-            bool free = (pl.cheat & Cheat.Ammo) != 0; if (free && it.mag <= 0) { it.mag = it.d.mag; it.magId = "ammo" + it.d.cal + "_" + it.d.tier; }
+            bool free = (pl.cheat & Cheat.Ammo) != 0; if (free && it.mag <= 0) { it.mag = it.gun.mag; it.magId = "ammo" + it.d.cal + "_" + it.d.tier; }
             if (it.mag <= 0) { StartReload(pl); if (pl.reload == null && pl.dryT < 0.9) { Emit(new Ev { t = "dry", who = pl.id, x = pl.x, y = pl.y }); pl.cd = 0.4; } return; }
-            var w = it.d; Data.items.TryGetValue(it.magId ?? "", out var a); double mul = a?.dmgMul ?? 1, pen = a?.pen ?? 0;
+            var w = it.gun; Data.items.TryGetValue(it.magId ?? "", out var a); double mul = a?.dmgMul ?? 1, pen = a?.pen ?? 0;
             if (!free) it.mag--; pl.cd = 60 / w.rpm; pl.fireT = 0; uint luck = Net ? Luck(pl) : 0; var rng = Net ? new Rng(luck ^ 0x9e3779b9u) : this.rng;
             // Отдача: прицел уходит вверх и немного вбок. Присед, прицел и навык её уменьшают
             double kick = w.recoil * Math.PI / 180 * U.Lerp(1, 0.82, pl.crouch) * U.Lerp(1.1, 0.9, pl.ads) * (1 - st.aim * 0.5) * rng.Range(0.88, 1.12), side = kick * 0.42 * (rng.F() + rng.F() - 1 + Math.Sin(it.mag * 0.7) * 0.45); var eye = pl.Eye;

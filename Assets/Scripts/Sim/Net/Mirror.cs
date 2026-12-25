@@ -52,7 +52,7 @@ namespace S20.Sim.Net
         public void Full(Rd r, double clock)
         {
             double t = r.F64(); int flags = r.U8(), probe = r.I32(); me.enterT = r.F64(); room.conts.Clear(); room.npcs.Clear(); tracks.Clear(); later.Clear(); real.Clear(); foreach (var o in J.Parse(r.Str()).arr) { var c = RaidRoom.ReadCont(o); room.conts.Add(c); real.Add(c.id); }
-            Npcs(r.Str()); Crew(r.Str()); for (int i = 0; i < 4; i++) Section((Part)i, r.Str()); me.yaw = me.face = me.pface = me.input.yaw = r.F32(); me.pitch = me.input.pitch = r.F32();
+            Npcs(r.Str()); Crew(r.Str()); for (int i = 0; i < Net.PARTS; i++) Section((Part)i, r.Str()); me.yaw = me.face = me.pface = me.input.yaw = r.F32(); me.pitch = me.input.pitch = r.F32();
             seq = ack = 0; snap = 0; Time(t, clock, true); Flags(flags); Own(r); Room.Prev(me); Probe(probe); me.st = me.p.Derive(me.buffs); raid?.Sense(me); ready = true;
         }
         public void Probe(int id) { if (raid != null) raid.probe = room.conts.Find(c => c.id == id); }
@@ -62,7 +62,7 @@ namespace S20.Sim.Net
             var j = J.Parse(json); foreach (var o in j["list"].arr)
             {
                 string id = o.S("id"); if (!room.players.TryGetValue(id, out var q)) { q = room.AddPlayer(id, new Profile()); q.gone = true; } byNum[q.num = o.I("num")] = q; q.nick = o.S("nick"); q.squad = o.I("squad", 1); q.online = o.I("on", 1) != 0; if (q == me) continue;
-                foreach (var s in Profile.SLOTS) { string it = o.S(s); if (q.p.equip[s]?.id != it) q.p.equip[s] = it != null && Data.items.ContainsKey(it) ? new Item(it) : null; }
+                foreach (var s in Profile.SLOTS) { string it = o.S(s); if (q.p.equip[s]?.id != it) q.p.equip[s] = it != null && Data.items.ContainsKey(it) ? new Item(it) : null; if (q.p.equip[s] is { } g && g.d.cat == "weapon") g.mods = Mods.Read(g.d, o[s + "m"]); }
             }
             foreach (var o in j["gone"].arr) if (o.str != me.id && room.players.TryGetValue(o.str ?? "", out var q)) { room.players.Remove(o.str); tracks.Remove(o.str); byNum.Remove(q.num); } foreach (var q in room.players.Values) q.mate = q != me && q.squad == me.squad;
         }
@@ -80,8 +80,10 @@ namespace S20.Sim.Net
         /// <summary>Та же часть профиля, какой её сейчас видит игрок.</summary>
         string Mine(Part k)
         {
-            var w = new SaveFormat.W { uids = true }; w.Open('{'); if (k == Part.Bags) SaveFormat.Bags(w, ses.profile); else if (k == Part.Stash) { w.Key("stash"); SaveFormat.Write(w, ses.profile.stash); } else SaveFormat.Stats(w, ses.profile); w.Close('}'); return w.ToString();
+            if (k == Part.Sets) return Sets(ses.profile); var w = new SaveFormat.W { uids = true }; w.Open('{'); if (k == Part.Bags) SaveFormat.Bags(w, ses.profile); else if (k == Part.Stash) { w.Key("stash"); SaveFormat.Write(w, ses.profile.stash); } else SaveFormat.Stats(w, ses.profile); w.Close('}'); return w.ToString();
         }
+        /// <summary>Комплекты из гардероба. Номера предметов в них ничего не значат и по сети не ходят.</summary>
+        internal static string Sets(Profile p) { var w = new SaveFormat.W(); SaveFormat.Sets(w, p); return w.ToString(); }
         public void Section(Part k, string json)
         {
             // Клиент чаще всего угадал верно. Тогда предметы остаются теми же объектами, и вещь, которую сейчас тащат мышью, не пропадает из-под курсора
@@ -94,6 +96,7 @@ namespace S20.Sim.Net
                     }
                 case Part.Stash: p.stash = new Grid(p.stash.w, p.stash.h); SaveFormat.ReadGrid(p.stash, j["stash"]); break;
                 case Part.Stats: SaveFormat.ReadStats(p, j); break;
+                case Part.Sets: SaveFormat.ReadSets(p, j); break;
                 case Part.Self:
                     me.cheat = (Cheat)j.I("cheat"); int open = j.I("open", -1); me.open = open < 0 ? null : room.conts.Find(c => c.id == open); me.buffs.Clear(); foreach (var o in j["buffs"].arr) if (Data.items.TryGetValue(o.S("id") ?? "", out var d) && d.buff != null) me.buffs.Add(new Buff { id = d.id, buff = d.buff, t = o.N("t"), dur = d.dur });
                     if (raid != null) { raid.marks.Clear(); foreach (var o in j["marks"].arr) raid.marks.Add(new Mark { id = o.I("id"), quest = o.S("quest"), item = o.S("item"), area = o.S("area"), who = me.id, x = o.N("x"), y = o.N("y") }); } break;
@@ -160,7 +163,7 @@ namespace S20.Sim.Net
         {
             Room.Prev(q); q.fireT += dt; q.meleeT += dt; q.hurtT += dt; if (q.reload != null) q.reload.t = Math.Min(q.reload.total, q.reload.t + dt); if (!tracks.TryGetValue(q.id, out var t) || !t.At(view, out var s)) return; if (q.gone) { q.gone = false; q.px = s.x; q.py = s.y; q.pz = s.z; q.pface = s.face; q.pcrouch = s.crouch; }
             q.x = s.x; q.y = s.y; q.z = s.z; q.yaw = s.yaw; q.face = s.face; q.pitch = s.pitch; q.crouch = s.crouch; q.lean = s.lean; q.vx = s.vx; q.vy = s.vy; q.speed = U.Hypot(s.vx, s.vy); q.hp = s.hp; bool F(int k) => (s.flags & k) != 0; q.sprint = F(ManRec.SPRINT); q.air = F(ManRec.AIR); q.ads = F(ManRec.AIM) ? 1 : 0; q.active = Net.Slot(s.flags / ManRec.ACTIVE & 3);
-            q.reload = F(ManRec.RELOAD) ? q.reload ?? new ReloadState { total = Math.Max(0.5, q.p.equip[q.active]?.d.reload ?? 2) } : null; q.use = F(ManRec.USE) ? q.use ?? new UseState { id = "med_1", total = 3 } : null; if (F(ManRec.DEAD) && !q.dead) { q.dead = true; q.deadT = now; } if (U.Dist(q.px, q.py, q.x, q.y) > 4) { q.px = q.x; q.py = q.y; q.pz = q.z; }
+            q.reload = F(ManRec.RELOAD) ? q.reload ?? new ReloadState { total = Math.Max(0.5, q.p.equip[q.active]?.gun.reload ?? 2) } : null; q.use = F(ManRec.USE) ? q.use ?? new UseState { id = "med_1", total = 3 } : null; if (F(ManRec.DEAD) && !q.dead) { q.dead = true; q.deadT = now; } if (U.Dist(q.px, q.py, q.x, q.y) > 4) { q.px = q.x; q.py = q.y; q.pz = q.z; }
         }
         /// <summary>Ввод, который сервер ещё не подтвердил: каждый пакет повторяет его, поэтому потеря одного ничего не меняет.</summary>
         public byte[] Inputs()

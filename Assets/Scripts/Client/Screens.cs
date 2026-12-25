@@ -33,7 +33,7 @@ namespace S20.Client
         {
             switch (name)
             {
-                case "inv": return Inv(); case "map": return Map(); case "pause": return Pause(); case "summary": return Summary((Summary)arg); case "settings": return Options(); case "trade": return Trade((string)arg); case "craft": return Craft(); case "skills": return Skills();
+                case "inv": return Inv(); case "gun": return Gun(); case "wardrobe": return Wardrobe(); case "map": return Map(); case "pause": return Pause(); case "summary": return Summary((Summary)arg); case "settings": return Options(); case "trade": return Trade((string)arg); case "craft": return Craft(); case "skills": return Skills();
                 case "radio": return Radio(); case "journal": return Journal(); case "exit": return Exit(); case "patron": return Patron((int)arg); case "dev": return DevMenu(); default: return Menu(arg as string);
             }
         }

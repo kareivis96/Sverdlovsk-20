@@ -46,7 +46,7 @@ namespace S20.Tests
                 nums.AddRange(new[] { m.start.x, m.start.y, m.hub.x, m.hub.y, m.space.nav.Sum(v => (double)v), m.space.cols.Count });
                 for (int i = 0; i < nums.Count; i++) Assert.AreEqual(e["nums"][i].num, nums[i], 1e-5, at + "число " + i);
                 Assert.AreEqual(e.S("weather"), m.weather); Assert.AreEqual(e.S("infected"), m.infected); Assert.AreEqual(e.S("rules"), string.Join("|", m.exits.Select(x => x.area + ":" + (x.rule ?? "null"))));
-                Assert.AreEqual(e.S("loot"), string.Join("|", room.conts.Take(40).Select(c => c.type + ":" + string.Join(",", c.grid.items.Select(i => i.id + "*" + i.n)))), at + "добыча"); Assert.AreEqual(e.S("foes"), string.Join("|", room.npcs.Select(n => n.type + n.gunId)), at + "враги");
+                Assert.AreEqual(e.S("loot"), string.Join("|", room.conts.Take(40).Select(c => c.type + ":" + string.Join(",", c.grid.items.Where(i => i.d.cat != "mod").Select(i => i.id + "*" + i.n)))), at + "добыча"); Assert.AreEqual(e.S("foes"), string.Join("|", room.npcs.Select(n => n.type + n.gunId)), at + "враги");
             }
         }
         /// <summary>Переносит игрока на землю в точке.</summary>
@@ -321,7 +321,7 @@ namespace S20.Tests
         }
         [Test] public void T18_Бар_проходим_и_все_места_работают()
         {
-            var g = new GameServer(new MemoryStore()); var s = g.Join("a"); var bar = (BarRoom)s.room; var seen = Flood(bar.map, bar.map.start); Assert.AreEqual(10, bar.act.Count);
+            var g = new GameServer(new MemoryStore()); var s = g.Join("a"); var bar = (BarRoom)s.room; var seen = Flood(bar.map, bar.map.start); Assert.AreEqual(11, bar.act.Count);
             foreach (var a in bar.act) { Assert.IsTrue(Reach(bar.map, seen, a.x, a.y), a.label); Place(bar, s.me, a.x, a.y); LookAt(s.me, a.At.x, a.At.y, 1.2); var n = g.Command("a", new Cmd { t = "interact" }).act; Assert.AreSame(a, n?.act, a.label); }
             Assert.AreEqual(3, Data.patrons.Count); Assert.IsFalse(g.Command("a", new Cmd { t = "drop", from = new Loc { c = "equip", slot = "w1" } }).ok);
         }
