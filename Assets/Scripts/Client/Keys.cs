@@ -10,12 +10,12 @@ using UnityEngine.Rendering.Universal;
 namespace S20.Client
 {
     /// <summary>Все действия, которые можно переназначить.</summary>
-    public enum Bind { Forward, Back, Left, Right, Sprint, Roll, Jump, Crouch, LeanL, LeanR, Fire, Aim, Reload, Gun1, Gun2, Knife, Next, Prev, Quick1, Quick2, Quick3, Quick4, Quick5, Quick6, Use, Torch, TakeAll, Rotate, Inv, Map, Skills, Journal, Pause }
+    public enum Bind { Forward, Back, Left, Right, Sprint, Jump, Crouch, LeanL, LeanR, Look, Fire, Aim, Reload, Gun1, Gun2, Knife, Next, Prev, Quick1, Quick2, Quick3, Quick4, Quick5, Quick6, Use, Torch, Laser, TakeAll, Rotate, Inv, Map, Skills, Journal, Pause, Dev }
 
     public sealed class Settings
     {
         // Игра
-        public float ui = 1, bob = 1; public bool shake = true, dmg = true, names = true, north, fps, laser = true, hitmark = true;
+        public float ui = 1, bob = 1; public bool shake = true, dmg = true, names = true, north, fps, devLine, laser = true, hitmark = true;
         // Перекрестие: вид, цвет, размеры в точках экрана высотой 1080
         public int cross, crossColor = 0xE8F0E0; public float crossLen = 8, crossW = 2, crossGap = 4, crossDot = 2, crossLine = 1, crossA = .9f; public bool crossDyn = true, crossAds;
         // Видео
@@ -26,15 +26,17 @@ namespace S20.Client
         public float sens = 1, sensAds = 1, sensY = 1; public bool invY, togAim, togCrouch, togSprint, togLean;
         /// <summary>Версия раскладки: у старых сохранённых клавиш меняются только те, что стояли по умолчанию.</summary>
         public int keysV;
+        // Общий сервер: ник, адрес и метка этой машины. По метке сервер узнаёт, что вернулся тот же игрок
+        public string nick = "", host = "127.0.0.1", client = "";
         public readonly Dictionary<Bind, KeyCode[]> keys = new Dictionary<Bind, KeyCode[]>();
 
         /// <summary>Порядок и подписи в разделе «Управление».</summary>
         public static readonly (string title, (Bind b, string name)[] list)[] GROUPS =
         {
-            ("Движение", new[] { (Bind.Forward, "Вперёд"), (Bind.Back, "Назад"), (Bind.Left, "Влево"), (Bind.Right, "Вправо"), (Bind.Sprint, "Спринт"), (Bind.Jump, "Прыжок, перелезть"), (Bind.Crouch, "Присесть"), (Bind.Roll, "Рывок"), (Bind.LeanL, "Выглянуть влево"), (Bind.LeanR, "Выглянуть вправо") }),
-            ("Оружие", new[] { (Bind.Fire, "Огонь"), (Bind.Aim, "Целиться"), (Bind.Reload, "Перезарядка"), (Bind.Gun1, "Оружие 1"), (Bind.Gun2, "Оружие 2"), (Bind.Knife, "Нож"), (Bind.Next, "Следующее оружие"), (Bind.Prev, "Предыдущее оружие"), (Bind.Torch, "Фонарь") }),
+            ("Движение", new[] { (Bind.Forward, "Вперёд"), (Bind.Back, "Назад"), (Bind.Left, "Влево"), (Bind.Right, "Вправо"), (Bind.Sprint, "Спринт"), (Bind.Jump, "Прыжок, перелезть"), (Bind.Crouch, "Присесть"), (Bind.LeanL, "Выглянуть влево"), (Bind.LeanR, "Выглянуть вправо"), (Bind.Look, "Осмотреться, удерживать") }),
+            ("Оружие", new[] { (Bind.Fire, "Огонь"), (Bind.Aim, "Целиться"), (Bind.Reload, "Перезарядка"), (Bind.Gun1, "Оружие 1"), (Bind.Gun2, "Оружие 2"), (Bind.Knife, "Нож"), (Bind.Next, "Следующее оружие"), (Bind.Prev, "Предыдущее оружие"), (Bind.Torch, "Фонарь"), (Bind.Laser, "ЛЦУ") }),
             ("Быстрые слоты", new[] { (Bind.Quick1, "Слот 1"), (Bind.Quick2, "Слот 2"), (Bind.Quick3, "Слот 3"), (Bind.Quick4, "Слот 4"), (Bind.Quick5, "Слот 5"), (Bind.Quick6, "Слот 6") }),
-            ("Вещи и окна", new[] { (Bind.Use, "Обыскать, взять, говорить, выйти"), (Bind.TakeAll, "Забрать всё при обыске"), (Bind.Rotate, "Повернуть вещь в сетке"), (Bind.Inv, "Вещи"), (Bind.Map, "Карта"), (Bind.Skills, "Ремесло"), (Bind.Journal, "Журнал"), (Bind.Pause, "Пауза") }),
+            ("Вещи и окна", new[] { (Bind.Use, "Обыскать, взять, говорить, выйти"), (Bind.TakeAll, "Забрать всё при обыске"), (Bind.Rotate, "Повернуть вещь в сетке"), (Bind.Inv, "Вещи"), (Bind.Map, "Карта"), (Bind.Skills, "Ремесло"), (Bind.Journal, "Журнал"), (Bind.Pause, "Пауза"), (Bind.Dev, "Меню разработчика") }),
         };
         public static string NameOf(Bind b) => GROUPS.SelectMany(g => g.list).First(q => q.b == b).name;
         static KeyCode[] Def(Bind b)
@@ -43,9 +45,9 @@ namespace S20.Client
             switch (b)
             {
                 case Bind.Forward: return K(KeyCode.W, KeyCode.UpArrow); case Bind.Back: return K(KeyCode.S, KeyCode.DownArrow); case Bind.Left: return K(KeyCode.A, KeyCode.LeftArrow); case Bind.Right: return K(KeyCode.D, KeyCode.RightArrow);
-                case Bind.Sprint: return K(KeyCode.LeftShift, KeyCode.RightShift); case Bind.Roll: return K(KeyCode.LeftAlt); case Bind.Jump: return K(KeyCode.Space); case Bind.Crouch: return K(KeyCode.LeftControl, KeyCode.C); case Bind.LeanL: return K(KeyCode.Q); case Bind.LeanR: return K(KeyCode.E); case Bind.Torch: return K(KeyCode.T); case Bind.Fire: return K(KeyCode.Mouse0); case Bind.Aim: return K(KeyCode.Mouse1); case Bind.Reload: return K(KeyCode.R);
+                case Bind.Sprint: return K(KeyCode.LeftShift, KeyCode.RightShift); case Bind.Look: return K(KeyCode.LeftAlt); case Bind.Jump: return K(KeyCode.Space); case Bind.Crouch: return K(KeyCode.LeftControl, KeyCode.C); case Bind.LeanL: return K(KeyCode.Q); case Bind.LeanR: return K(KeyCode.E); case Bind.Torch: return K(KeyCode.T); case Bind.Laser: return K(KeyCode.V); case Bind.Fire: return K(KeyCode.Mouse0); case Bind.Aim: return K(KeyCode.Mouse1); case Bind.Reload: return K(KeyCode.R);
                 case Bind.Gun1: return K(KeyCode.Alpha1); case Bind.Gun2: return K(KeyCode.Alpha2); case Bind.Knife: return K(KeyCode.Alpha3); case Bind.Next: return K(KeyCode.WheelDown); case Bind.Prev: return K(KeyCode.WheelUp);
-                case Bind.Use: return K(KeyCode.F); case Bind.TakeAll: return K(KeyCode.F); case Bind.Rotate: return K(KeyCode.R); case Bind.Inv: return K(KeyCode.Tab, KeyCode.I); case Bind.Map: return K(KeyCode.M); case Bind.Skills: return K(KeyCode.K); case Bind.Journal: return K(KeyCode.J); case Bind.Pause: return K(KeyCode.Escape);
+                case Bind.Use: return K(KeyCode.F); case Bind.TakeAll: return K(KeyCode.F); case Bind.Rotate: return K(KeyCode.R); case Bind.Inv: return K(KeyCode.Tab, KeyCode.I); case Bind.Map: return K(KeyCode.M); case Bind.Skills: return K(KeyCode.K); case Bind.Journal: return K(KeyCode.J); case Bind.Pause: return K(KeyCode.Escape); case Bind.Dev: return K(KeyCode.F1);
                 default: return K(KeyCode.Alpha4 + (b - Bind.Quick1));
             }
         }
@@ -64,24 +66,24 @@ namespace S20.Client
         }
 
         /* ---------- Хранение ---------- */
-        readonly string pre; static IEnumerable<FieldInfo> Fields => typeof(Settings).GetFields(BindingFlags.Public | BindingFlags.Instance).Where(f => f.FieldType == typeof(float) || f.FieldType == typeof(int) || f.FieldType == typeof(bool));
+        readonly string pre; static IEnumerable<FieldInfo> Fields => typeof(Settings).GetFields(BindingFlags.Public | BindingFlags.Instance).Where(f => f.FieldType == typeof(float) || f.FieldType == typeof(int) || f.FieldType == typeof(bool) || f.FieldType == typeof(string));
         /// <summary>pre отделяет настройки проверочных прогонов от настроек игрока.</summary>
         public Settings(string pre = "")
         {
-            this.pre = pre; ResetKeys(); foreach (var f in Fields) { string k = pre + f.Name; if (!PlayerPrefs.HasKey(k)) continue; if (f.FieldType == typeof(float)) f.SetValue(this, PlayerPrefs.GetFloat(k)); else if (f.FieldType == typeof(int)) f.SetValue(this, PlayerPrefs.GetInt(k)); else f.SetValue(this, PlayerPrefs.GetInt(k) == 1); }
+            this.pre = pre; ResetKeys(); foreach (var f in Fields) { string k = pre + f.Name; if (!PlayerPrefs.HasKey(k)) continue; if (f.FieldType == typeof(float)) f.SetValue(this, PlayerPrefs.GetFloat(k)); else if (f.FieldType == typeof(int)) f.SetValue(this, PlayerPrefs.GetInt(k)); else if (f.FieldType == typeof(string)) f.SetValue(this, PlayerPrefs.GetString(k)); else f.SetValue(this, PlayerPrefs.GetInt(k) == 1); }
             foreach (Bind b in Enum.GetValues(typeof(Bind))) { var s = PlayerPrefs.GetString(pre + "key." + b, "").Split(' '); for (int i = 0; i < 2 && s.Length == 2; i++) if (Enum.TryParse(s[i], out KeyCode c)) keys[b][i] = c; }
             // Прежняя версия игры пишет старые клавиши поверх новых, поэтому совпадения проверяются при каждом запуске
-            if (keysV < 2 || keys[Bind.Roll][0] == KeyCode.Space && keys[Bind.Jump][0] == KeyCode.Space || keys[Bind.Use][0] == KeyCode.E && keys[Bind.LeanR][0] == KeyCode.E) { keysV = 2; Migrate(); }
+            bool old = keysV < 2 || keys[Bind.Use][0] == KeyCode.E && keys[Bind.LeanR][0] == KeyCode.E; if (old || keysV < 3) { keysV = 3; Migrate(old); }
         }
-        /// <summary>Переход на управление от первого лица. Кувырок был на пробеле, действие на E; если игрок их не менял, они уходят на новые места. Свои назначения остаются, а новое действие не занимает чужую клавишу.</summary>
-        void Migrate()
+        /// <summary>Свои назначения игрока остаются, а действие, которого раньше не было, не занимает чужую клавишу. old: раскладка от вида сверху, в ней действие лежало на E.</summary>
+        void Migrate(bool old)
         {
-            if (keys[Bind.Roll][0] == KeyCode.Space) keys[Bind.Roll][0] = KeyCode.LeftAlt; if (keys[Bind.Use][0] == KeyCode.E) keys[Bind.Use][0] = KeyCode.F;
-            foreach (var b in new[] { Bind.Roll, Bind.Use, Bind.Jump, Bind.Crouch, Bind.LeanL, Bind.LeanR, Bind.Torch }) for (int i = 0; i < 2; i++) { var k = keys[b][i]; if (k != KeyCode.None && keys.Any(q => q.Key != b && q.Value.Contains(k) && (Scope(q.Key) & Scope(b)) != 0)) keys[b][i] = KeyCode.None; }
+            PlayerPrefs.DeleteKey(pre + "key.Roll"); if (old && keys[Bind.Use][0] == KeyCode.E) keys[Bind.Use][0] = KeyCode.F; var added = new[] { Bind.Look, Bind.Laser, Bind.Dev };
+            foreach (var b in old ? new[] { Bind.Use, Bind.Jump, Bind.Crouch, Bind.LeanL, Bind.LeanR, Bind.Torch }.Concat(added) : added) for (int i = 0; i < 2; i++) { var k = keys[b][i]; if (k != KeyCode.None && keys.Any(q => q.Key != b && q.Value.Contains(k) && (Scope(q.Key) & Scope(b)) != 0)) keys[b][i] = KeyCode.None; }
         }
         public void Save()
         {
-            foreach (var f in Fields) { string k = pre + f.Name; var v = f.GetValue(this); if (v is float x) PlayerPrefs.SetFloat(k, x); else PlayerPrefs.SetInt(k, v is bool b ? b ? 1 : 0 : (int)v); }
+            foreach (var f in Fields) { string k = pre + f.Name; var v = f.GetValue(this); if (v is float x) PlayerPrefs.SetFloat(k, x); else if (v is string s) PlayerPrefs.SetString(k, s); else PlayerPrefs.SetInt(k, v is bool b ? b ? 1 : 0 : (int)v); }
             foreach (var e in keys) PlayerPrefs.SetString(pre + "key." + e.Key, e.Value[0] + " " + e.Value[1]); PlayerPrefs.Save();
         }
         public void Forget() { foreach (var f in Fields) PlayerPrefs.DeleteKey(pre + f.Name); foreach (var e in keys) PlayerPrefs.DeleteKey(pre + "key." + e.Key); PlayerPrefs.Save(); }

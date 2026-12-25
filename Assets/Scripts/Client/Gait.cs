@@ -1,4 +1,4 @@
-// Кривые движения человека: углы суставов по фазе шага и ход переката. Фаза 0 — касание земли стопой.
+// Кривые движения человека: углы суставов по фазе шага. Фаза 0 — касание земли стопой.
 // Углы заданы в градусах: бедро (+ вперёд), колено (+ согнуто), стопа (наклон к земле, + носок вверх).
 using UnityEngine;
 
@@ -47,9 +47,5 @@ namespace S20.Client
         /// <summary>Отрыв от земли между толчком одной ногой и касанием другой.</summary>
         public static float Flight(float t, float w, float r) { float x = (t * 2 - Mathf.Floor(t * 2)) / 2, from = Mathf.Lerp(.36f, .28f, r); return x > from ? Mathf.Sin((x - from) / (.5f - from) * Mathf.PI) * Mathf.Lerp(.022f, .06f, r) * w : 0; }
 
-        // Перекат вперёд: присед и нырок, группировка через лопатки, выход на ноги
-        static readonly float[] TURN = Curve(false, Mathf.PI * 2, 0, 0, .12f, .05f, .26f, .22f, .5f, .57f, .7f, .87f, .85f, .97f, 1, 1), TUCK = Curve(false, 1, 0, 0, .12f, .6f, .24f, 1, .66f, 1, .82f, .66f, 1, 0);
-        public static float RollTurn(float r) => At(TURN, Mathf.Min(.9999f, r));
-        public static float RollTuck(float r) => Mathf.Clamp01(At(TUCK, Mathf.Min(.9999f, r)));
     }
 }

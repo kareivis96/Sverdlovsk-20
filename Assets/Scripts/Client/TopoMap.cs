@@ -68,12 +68,31 @@ namespace S20.Client
             var A = map.areas.Find(a => a.infected); if (A != null) { c.Disc(A.x, A.y, A.r, H("#ce9a20"), .2f); c.Hatch(A.x, A.y, A.r, 4.6, .8, H("#b03c18"), .62f); c.Ring(A.x, A.y, A.r, 1.4, H("#b5341c")); }
             tex = c.Tex();
         }
-        /// <summary>Знаки Окон, места нарядов и зонда для миникарты, листа и компаса.</summary>
-        public static IEnumerable<(string id, double x, double y, string glyph, string bg, string text)> Marks(RaidRoom r)
+        /// <summary>Цвета стрелок на карте, миникарте и компасе: игрок, его отряд, товарищ без связи.</summary>
+        public const string ME = "#e0301a", MATE = "#1a7ae0", AWAY = "#6f6a60";
+        /// <summary>Знаки Окон, места нарядов, зонда и отряда. yaw есть только у стрелок: туда смотрит человек.</summary>
+        public static IEnumerable<(string id, double x, double y, string glyph, string bg, string text, float? yaw)> Marks(RaidRoom r)
         {
-            foreach (var e in r.exits) { bool on = r.ExitOpen(e); yield return ("e" + e.id, e.x, e.y, e.rule ?? "window", on ? e.rule != null ? "#c0651d" : "#2f6d4a" : "#6f6a60", e.rule != null ? RULE[e.rule] : on ? "выход" : null); }
-            foreach (var m in r.marks) yield return ("m" + m.id, m.x, m.y, "quest", "#b5341c", ""); if (r.probe != null && r.conts.Contains(r.probe)) yield return ("p", r.probe.x, r.probe.y, "probe", "#2b5f86", "зонд");
+            foreach (var e in r.exits) { bool on = r.ExitOpen(e); yield return ("e" + e.id, e.x, e.y, e.rule ?? "window", on ? e.rule != null ? "#c0651d" : "#2f6d4a" : AWAY, e.rule != null ? RULE[e.rule] : on ? "выход" : null, null); }
+            foreach (var m in r.marks) yield return ("m" + m.id, m.x, m.y, "quest", "#b5341c", "", null); if (r.probe != null && r.conts.Contains(r.probe)) yield return ("p", r.probe.x, r.probe.y, "probe", "#2b5f86", "зонд", null);
+            foreach (var p in r.players.Values) if (p.mate && !p.gone) { if (p.dead) yield return (p.id, p.x, p.y, "skull", AWAY, p.nick, null); else yield return (p.id, p.x, p.y, "arrow", p.online ? MATE : AWAY, p.nick, (float)p.yaw); }
         }
+    }
+
+    /// <summary>Стрелка человека на карте. Светлая обводка с тёмным краем видна и на бумаге, и на лесу, и на крыше.</summary>
+    sealed class Pointer : VisualElement
+    {
+        public Pointer(string color, float size)
+        {
+            pickingMode = PickingMode.Ignore; style.position = Position.Absolute; style.width = style.height = size; style.translate = new Translate(Length.Percent(-50), Length.Percent(-50)); var col = V3.Hex(color);
+            generateVisualContent += c =>
+            {
+                var p = c.painter2D; float k = size / 2; Vector2 V(float x, float y) => new Vector2(k + x * k, k + y * k); void Way() { p.BeginPath(); p.MoveTo(V(0, -.8f)); p.LineTo(V(.58f, .66f)); p.LineTo(V(0, .34f)); p.LineTo(V(-.58f, .66f)); p.ClosePath(); }
+                p.lineJoin = LineJoin.Round; p.strokeColor = new Color(.1f, .08f, .06f, .9f); p.lineWidth = size * .2f; Way(); p.Stroke(); p.strokeColor = new Color(1, .98f, .92f); p.lineWidth = size * .125f; Way(); p.Stroke(); p.fillColor = col; Way(); p.Fill();
+            };
+        }
+        /// <summary>Поворачивает стрелку по взгляду. Угол в радианах, как в правилах: ноль смотрит на восток.</summary>
+        public void Turn(float yaw) => style.rotate = new Rotate(new Angle(yaw * Mathf.Rad2Deg + 90));
     }
 
     /// <summary>Набор знаков, который переставляется без пересоздания.</summary>
@@ -82,7 +101,12 @@ namespace S20.Client
         readonly VisualElement host; readonly float size; readonly Dictionary<string, (VisualElement e, string look)> all = new Dictionary<string, (VisualElement, string)>(); readonly HashSet<string> live = new HashSet<string>();
         public Signs(VisualElement host, float size) { this.host = host; this.size = size; }
         public void Begin() => live.Clear();
-        public void Put(string id, string glyph, string bg, float x, float y, float a = 1) { live.Add(id); string look = glyph + bg; if (!all.TryGetValue(id, out var q) || q.look != look) { q.e?.RemoveFromHierarchy(); q = (Ui.Sign(glyph, bg, size), look); host.hierarchy.Add(q.e); all[id] = q; } q.e.Put(x, y); q.e.style.opacity = a; }
+        /// <summary>yaw: куда повернуть стрелку. На компасе стрелка всегда смотрит вверх, на шкалу.</summary>
+        public void Put(string id, string glyph, string bg, float x, float y, float a = 1, float? yaw = null)
+        {
+            live.Add(id); string look = glyph + bg; if (!all.TryGetValue(id, out var q) || q.look != look) { q.e?.RemoveFromHierarchy(); q = (glyph == "arrow" ? new Pointer(bg, size * 1.5f) : Ui.Sign(glyph, bg, size), look); host.hierarchy.Add(q.e); all[id] = q; }
+            q.e.Put(x, y); q.e.style.opacity = a; if (yaw is float t && q.e is Pointer n) n.Turn(t);
+        }
         public void End() { foreach (var id in all.Keys.Where(k => !live.Contains(k)).ToList()) { all[id].e.RemoveFromHierarchy(); all.Remove(id); } }
     }
 }

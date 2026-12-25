@@ -1,4 +1,4 @@
-// Перекрестие, метка попадания, прицельные сетки и окуляр. Рисуется линиями поверх картинки, размеры в точках экрана высотой 1080.
+// Перекрестие, метка попадания и марка коллиматора. Рисуется линиями поверх картинки, размеры в точках экрана высотой 1080. Сетка оптики нарисована в шейдере Lens.
 using S20.Sim;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -41,31 +41,20 @@ namespace S20.Client
         public void Tick(float dt) { if (left <= 0) return; left -= dt; style.opacity = Mathf.Clamp01(left * 6); }
     }
 
-    /// <summary>Марка прицела: точка коллиматора, сетка оптики в круглом окуляре.</summary>
+    /// <summary>Марка коллиматора: точка или точка в круге.</summary>
     public sealed class Reticle : VisualElement
     {
-        int kind, tier; float alpha;
+        int kind; float alpha;
         public Reticle() { pickingMode = PickingMode.Ignore; style.position = Position.Absolute; style.left = style.right = style.top = style.bottom = 0; generateVisualContent += c => { if (kind > 0) Paint(c.painter2D, contentRect.size); }; }
         public void Set(Hands h)
         {
-            int k = h?.def == null || h.ads < .7f ? 0 : h.sight.scope ? h.ads < .82f ? 0 : 3 : h.sight.dot ? h.def.tier == 3 || h.def.cls == "pistol" ? 1 : 2 : 0; float a = k == 0 ? 0 : k > 2 ? 1 : Mathf.Clamp01((h.ads - .7f) * 4); int t = h?.def?.tier ?? 0; if (k == kind && Mathf.Abs(a - alpha) < .02f && t == tier) return; kind = k; alpha = a; tier = t; MarkDirtyRepaint();
+            int k = h?.def == null || h.ads < .7f || !h.sight.dot ? 0 : h.def.tier == 3 || h.def.cls == "pistol" ? 1 : 2; float a = k == 0 ? 0 : Mathf.Clamp01((h.ads - .7f) * 4); if (k == kind && Mathf.Abs(a - alpha) < .02f) return; kind = k; alpha = a; MarkDirtyRepaint();
         }
         void Paint(Painter2D p, Vector2 s)
         {
             var c = s / 2; void Line(float x0, float y0, float x1, float y1) { p.BeginPath(); p.MoveTo(c + new Vector2(x0, y0)); p.LineTo(c + new Vector2(x1, y1)); p.Stroke(); } void Disc(Vector2 q, float r) { p.BeginPath(); p.Arc(q, r, 0, 360); p.ClosePath(); p.Fill(); } p.lineCap = LineCap.Butt;
             var red = new Color(1, .16f, .08f, alpha);
-            if (kind <= 2)
-            {
-                p.fillColor = new Color(1, .1f, .05f, .16f * alpha); Disc(c, 7); p.fillColor = red; Disc(c, 2.4f); if (kind == 1) return; p.strokeColor = red; p.lineWidth = 1.6f; p.BeginPath(); p.Arc(c, 30, 0, 360); p.ClosePath(); p.Stroke(); foreach (int k in new[] { -1, 1 }) { Line(k * 26, 0, k * 36, 0); Line(0, k * 26, 0, k * 36); } return;
-            }
-            // Окуляр: всё вокруг него чёрное, край мягкий
-            float R = s.y * .455f; p.fillColor = Color.black; p.BeginPath(); p.MoveTo(Vector2.zero); p.LineTo(new Vector2(s.x, 0)); p.LineTo(s); p.LineTo(new Vector2(0, s.y)); p.ClosePath();
-            void Glass(float r) { p.Arc(c, r, 0, 360); p.ClosePath(); }
-            p.MoveTo(c + new Vector2(R, 0)); Glass(R); p.Fill(FillRule.OddEven); for (int i = 0; i < 9; i++) { p.strokeColor = new Color(0, 0, 0, .42f - i * .045f); p.lineWidth = 7; p.BeginPath(); Glass(R - 3 - i * 6); p.Stroke(); }
-            var ink = new Color(.03f, .03f, .02f, .92f); p.strokeColor = ink; float u = s.y / 1080;
-            // Сетка по образцу ПСО: угольники по дальности и шкала боковых поправок
-            p.lineWidth = 2 * u; for (int i = 0; i < 4; i++) { float y = i * 44 * u, w = (i == 0 ? 13 : 9) * u; p.strokeColor = i == 0 && tier >= 4 ? red : ink; p.BeginPath(); p.MoveTo(c + new Vector2(-w, y + w * 1.15f)); p.LineTo(c + new Vector2(0, y)); p.LineTo(c + new Vector2(w, y + w * 1.15f)); p.Stroke(); }
-            p.strokeColor = ink; for (int i = 1; i <= 10; i++) foreach (int k in new[] { -1, 1 }) Line(k * i * 22 * u, 0, k * i * 22 * u, (i % 5 == 0 ? 16 : 9) * u); foreach (int k in new[] { -1, 1 }) { Line(k * 230 * u, 0, k * R * .98f, 0); } Line(0, 190 * u, 0, R * .98f);
+            p.fillColor = new Color(1, .1f, .05f, .16f * alpha); Disc(c, 7); p.fillColor = red; Disc(c, 2.4f); if (kind == 1) return; p.strokeColor = red; p.lineWidth = 1.6f; p.BeginPath(); p.Arc(c, 30, 0, 360); p.ClosePath(); p.Stroke(); foreach (int k in new[] { -1, 1 }) { Line(k * 26, 0, k * 36, 0); Line(0, k * 26, 0, k * 36); }
         }
     }
 }

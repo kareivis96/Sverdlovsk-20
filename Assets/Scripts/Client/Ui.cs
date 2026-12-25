@@ -13,7 +13,7 @@ namespace S20.Client
     public static class Ui
     {
         public static FontAsset body, head;
-        static readonly Dictionary<string, Texture2D> tex = new Dictionary<string, Texture2D>(); static readonly NumberFormatInfo RU = new NumberFormatInfo { NumberDecimalSeparator = ",", NumberGroupSeparator = "\u00a0" };
+        static readonly Dictionary<string, Texture2D> tex = new Dictionary<string, Texture2D>(); internal static readonly NumberFormatInfo RU = new NumberFormatInfo { NumberDecimalSeparator = ",", NumberGroupSeparator = "\u00a0" };
         static FontAsset Font(params (string f, string s)[] list) { foreach (var (f, s) in list) { var a = FontAsset.CreateFontAsset(f, s, 72); if (a) { a.name = f + " " + s; Debug.Log("S20: шрифт " + a.name); return a; } } return null; }
         /// <summary>Узкое полужирное начертание Bahnschrift: в файле оно лежит четырнадцатым вариантом, по имени его Unity не находит.</summary>
         const string ALL = " −‹›&'!\"%()+,-./0123456789:;?×–—«»…№₽°абвгдежзийклмнопрстуфхцчшщъыьэюяёАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯЁABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";

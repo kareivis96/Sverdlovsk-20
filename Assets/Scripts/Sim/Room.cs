@@ -9,6 +9,8 @@ namespace S20.Sim
     public sealed class Ev
     {
         public string t, who, type, cls, @base, cat, kind, id, name, icon, text, title, rig, zone; public double x, y, yaw, dx, dy, dmg, dur, fx, fy, r; public bool hasFrom, silent, npc, player, byPlayer, blood, big, siren;
+        /// <summary>by: чья это пуля или удар. spread, luck: разброс и случайное число выстрела, по ним копия комнаты повторяет те же пули.</summary>
+        public string by; public double spread; public uint luck;
         /// <summary>Высота события. Не число, если оно на земле.</summary>
         public double z = double.NaN, pitch, dz, nx, ny, nz = 1; /// <summary>Подброс прицела после выстрела игрока, радианы.</summary>
         public double kickP, kickY;
@@ -30,7 +32,7 @@ namespace S20.Sim
         }
         public bool On => on; public void Stand() => on = false;
     }
-    public sealed class RollState { public double t, T, dx, dy; }
+
     /// <summary>Игрок перелезает через препятствие: откуда, куда, верх препятствия, направление и место его ближнего края. over: переваливается на ту сторону, иначе встаёт сверху.</summary>
     public sealed class ClimbState { public double t, T, x0, y0, z0, x1, y1, top, dx, dy, ex, ey; public bool over; }
     public sealed class ReloadState { public double t, total; public string ammo; }
@@ -45,23 +47,34 @@ namespace S20.Sim
     {
         public string id, faction; public double vx, vy, yaw, face, hp = 100, maxhp = 100, speed, fireT = 9, meleeT = 9, hurtT = 9, deadT, r = Room.PLAYER_R; public bool dead, sprint;
         /// <summary>Состояние прошлого шага: клиент плавно ведёт фигуру между двумя шагами.</summary>
-        public double px, py, pface, proll;
+        public double px, py, pface;
         /// <summary>Высота ступней, наклон взгляда, присед от 0 до 1.</summary>
         public double z, pz, pitch, crouch, pcrouch;
+        /// <summary>Где сущность была в последние доли секунды. Ведётся только на сервере: по ней проверяются выстрелы игроков.</summary>
+        internal Past[] past; internal int pastN;
         public abstract double Prot { get; }
         public virtual double Tall => U.Lerp(Room.TALL, Room.TALL_LOW, crouch);
         /// <summary>Точка между головой и поясом, в неё целятся.</summary>
         public virtual double Chest => z + Tall * 0.72;
         public virtual double Top => z + Tall - 0.16;
     }
+    /// <summary>Положение сущности в прошлый момент времени t.</summary>
+    struct Past { public double t, x, y, z, yaw, crouch, lean, vx, vy; }
     public sealed class Player : Ent
     {
+        /// <summary>nick: имя над головой. squad: отряд, свои друг друга не ранят. num: короткий номер в комнате. mate: из отряда того, кто смотрит.</summary>
+        public string nick; public int squad = 1, num; public bool mate, online = true;
+        /// <summary>shots: счётчик выстрелов, от него зависит разлёт пуль. back: на сколько секунд отстаёт картина мира у этого игрока.</summary>
+        public uint shots; public double back; /// <summary>Из какого времени игрок видит остальных; сколько ещё считается, что он упирается в другого.</summary>
+        public double view, lead, touch;
+        /// <summary>Сдвиг фигуры на экране после поправки сервера. Плавно уходит в ноль, на правила не влияет.</summary>
+        public double ox, oy, oz;
         /// <summary>vz: скорость по высоте. ads: насколько оружие поднято к глазам. low: сколько ещё оно опущено после бега. lean: сдвиг головы вбок, метры. cone: текущий разброс, радианы.</summary>
         public double vz, ads, pads, low, lean, plean, cone, fell, stepT; public bool air, held, queued, jumped, hop, wet;
-        public Profile p; public PlayerInput input = new PlayerInput(); public Derived st; public double stam = 100, stamWait, cd, bloom, burn, dryT, slow, infect, entryValue, enterT; public string active = "w1", anomaly;
+        public Profile p; public Cheat cheat; public PlayerInput input = new PlayerInput(); public Derived st; public double stam = 100, stamWait, cd, bloom, burn, dryT, slow, infect, entryValue, enterT; public string active = "w1", anomaly;
         /// <summary>strike: сколько осталось до мига, когда лезвие дойдёт до цели.</summary>
         public double strike; public ClimbState climb;
-        public RollState roll; public ReloadState reload; public UseState use; public HealState heal; public List<Buff> buffs = new List<Buff>(); public Cont open; public Area area; public ExitState exit; public bool gone; public Summary summary; public bool saved; public RunStats run = new RunStats();
+        public ReloadState reload; public UseState use; public HealState heal; public List<Buff> buffs = new List<Buff>(); public Cont open; public Area area; public ExitState exit; public bool gone; public Summary summary; public bool saved; public RunStats run = new RunStats();
         public override double Prot => p.Derive(buffs).prot;
         /// <summary>Глаза игрока. Отсюда смотрит камера и летят пули.</summary>
         public (double x, double y, double z) Eye => (x - Math.Sin(yaw) * lean, y + Math.Cos(yaw) * lean, z + U.Lerp(Room.EYE, Room.EYE_LOW, crouch) - Math.Abs(lean) * 0.12);
@@ -81,14 +94,15 @@ namespace S20.Sim
         public double? z; }
     public sealed class Mark : Pt { public int id; public string quest, item, area, who; }
     public sealed class Near { public string kind, label; public Cont cont; public Mark mark; public Act act; public bool empty; public Pt At => cont != null ? cont : mark != null ? mark : act; }
-    public sealed class Bullet { public double x, y, z, x0, y0, z0, dx, dy, dz, v, d, max, eff, dmg, pen; public Ent src; public int id, tier; public bool dead; public string cls; }
+    public sealed class Bullet { public double x, y, z, x0, y0, z0, dx, dy, dz, v, d, max, eff, dmg, pen; public Ent src; public int id, tier; public bool dead; public string cls; /// <summary>На сколько секунд назад смотреть, где были цели.</summary>
+        public double back; }
     public struct Hurt { public string kind, zone; public Ent src; public double pen, x, y, z, dx, dy; public bool at; }
 
     public abstract class Room
     {
         /// <summary>Насколько можно отойти от ящика, пока применяешь вещь из него, метры.</summary>
         public const double USE_REACH = 3.2;
-        public const double PLAYER_R = 0.42, WALK = 4.2, SPRINT = 6.9, ROLL_T = 0.36, ROLL_V = 9, ROLL_COST = 22, SPRINT_COST = 13, STAM_REGEN = 17;
+        public const double PLAYER_R = 0.42, WALK = 4.2, SPRINT = 6.9, SPRINT_COST = 13, STAM_REGEN = 17;
         /// <summary>Тело от первого лица: рост, глаза, ширина плеч, высота шага, прыжок.</summary>
         public const double TALL = 1.8, TALL_LOW = 1.05, EYE = 1.66, EYE_LOW = 0.93, BODY_R = 0.34, STEP = 0.42, GRAVITY = 15, JUMP_V = 5.3, JUMP_COST = 9, LEAN = 0.38;
         /// <summary>Перелезание: какой высоты препятствие поддаётся, с какого расстояния, насколько толстое можно перевалить за раз, сколько это стоит сил.</summary>
@@ -97,19 +111,29 @@ namespace S20.Sim
         public const double STRIKE = 0.09;
         public readonly MapData map; public readonly Space space; public double t; public readonly Rng rng; public string kind => map.kind;
         public readonly Dictionary<string, Player> players = new Dictionary<string, Player>(); public List<Npc> npcs = new List<Npc>(); public List<Bullet> bullets = new List<Bullet>(); public List<Cont> conts = new List<Cont>(); public List<Ev> events = new List<Ev>();
-        protected int ids = 1;
+        protected int ids = 1; int shotIds;
+        /// <summary>multi: комната на сервере, в ней несколько игроков. mirror: копия серверной комнаты у клиента, она ничего не решает: урон, патроны в сумке и лечение приходят с сервера.</summary>
+        public bool multi, mirror; public bool Net => multi || mirror;
+        /// <summary>Шаги уже показаны: при повторе событий быть не должно.</summary>
+        internal bool mute;
+        /// <summary>Как двигать игрока за один такт. Не задано: ровно один шаг по его текущему вводу.</summary>
+        internal Action<Player, double> drive;
 
         protected Room(MapData map) { this.map = map; space = map.space; rng = new Rng(unchecked((uint)((long)map.seed * 7919))); }
-        public void Emit(Ev e) => events.Add(e);
+        public void Emit(Ev e) { if (!mute) events.Add(e); }
+        /// <summary>Свои: игроки одного отряда или враги одной стороны.</summary>
+        public static bool Same(Ent a, Ent b) => a is Player p && b is Player q ? p.squad == q.squad : a.faction == b.faction;
         public double Ground(double x, double y) => map.land.At(x, y);
         public double ZOf(Cont c) => c.z ?? Ground(c.x, c.y);
         /// <summary>Ставит сущность на землю в новой точке. Нужен проверкам и возвращению в рейд.</summary>
         public void Drop(Ent e) { e.px = e.x; e.py = e.y; e.z = e.pz = Ground(e.x, e.y); if (e is Player p) { p.vz = 0; p.air = false; } }
         public int Id() => ids++;
+        /// <summary>Отодвигает номера: то, что копия комнаты создаёт сама, не совпадёт с номерами сервера.</summary>
+        internal void Apart() => ids = 1 << 30;
 
-        public Player AddPlayer(string id, Profile p)
+        public Player AddPlayer(string id, Profile p, Pt at = null)
         {
-            var s = map.start; var pl = new Player { id = id, faction = "player", p = p, x = s.x, y = s.y, yaw = map.startYaw ?? Math.Atan2(map.size / 2 - s.y, map.size / 2 - s.x), active = p.Armed("w1") ? "w1" : p.Armed("w2") ? "w2" : p.equip["knife"] != null ? "knife" : p.equip["w1"] != null ? "w1" : "w2" };
+            var s = at ?? map.start; var pl = new Player { id = id, faction = "player", p = p, x = s.x, y = s.y, yaw = map.startYaw ?? Math.Atan2(map.size / 2 - s.y, map.size / 2 - s.x), active = p.Armed("w1") ? "w1" : p.Armed("w2") ? "w2" : p.equip["knife"] != null ? "knife" : p.equip["w1"] != null ? "w1" : "w2" };
             pl.input.yaw = pl.face = pl.pface = pl.yaw; Drop(pl); players[id] = pl; return pl;
         }
         public Item Weapon(Player pl) => pl.p.equip[pl.active];
@@ -120,17 +144,10 @@ namespace S20.Sim
             if (pl.dead || pl.p.equip[slot] == null || pl.active == slot) return;
             pl.active = slot; pl.reload = null; CancelUse(pl); pl.strike = 0; pl.ads = 0; pl.queued = false; pl.cd = Math.Max(pl.cd, 0.45); Emit(new Ev { t = "swap", who = pl.id, x = pl.x, y = pl.y });
         }
-        /// <summary>Рывок: короткий бросок в сторону движения. Помогает уйти от броска зверя и вырваться из «Отвеса».</summary>
-        public void StartRoll(Player pl)
-        {
-            if (pl.dead || pl.roll != null || pl.climb != null || pl.stam < ROLL_COST || (kind == "bar" && pl.use != null)) return;
-            double mx = pl.input.mx, my = pl.input.my, c = Math.Cos(pl.yaw), s = Math.Sin(pl.yaw), L = U.Hypot(mx, my);
-            double dx = L > 0 ? (c * my - s * mx) / L : Math.Cos(pl.face), dy = L > 0 ? (s * my + c * mx) / L : Math.Sin(pl.face);
-            pl.roll = new RollState { T = ROLL_T, dx = dx, dy = dy }; pl.stam -= ROLL_COST; pl.stamWait = 0.8; pl.reload = null; CancelUse(pl); Emit(new Ev { t = "roll", who = pl.id, x = pl.x, y = pl.y });
-        }
+
         public void StartReload(Player pl)
         {
-            var it = Weapon(pl); if (pl.dead || it == null || it.d.cat != "weapon" || pl.reload != null || pl.roll != null || pl.climb != null || it.mag >= it.d.mag) return;
+            var it = Weapon(pl); if (pl.dead || it == null || it.d.cat != "weapon" || pl.reload != null || pl.climb != null || it.mag >= it.d.mag) return;
             string best = PickAmmo(pl, it);
             if (best == null) { if (pl.dryT <= 0) { Emit(new Ev { t = "noammo", who = pl.id }); pl.dryT = 1.2; } return; }
             pl.reload = new ReloadState { total = it.d.reload, ammo = best }; CancelUse(pl); Emit(new Ev { t = "reload", who = pl.id, x = pl.x, y = pl.y, dur = it.d.reload });
@@ -145,6 +162,7 @@ namespace S20.Sim
         void FinishReload(Player pl)
         {
             var it = Weapon(pl); var g = pl.p.Bags(); string id = pl.reload.ammo;
+            if (mirror) { int was = it.magId == id ? it.mag : 0; it.mag = Math.Min(it.d.mag, was + Inv.Count(g, o => o.id == id)); it.magId = id; pl.reload = null; return; } // сумку пересчитает сервер
             if (it.magId != id && it.mag > 0) { Inv.Give(g, it.magId, it.mag); it.mag = 0; }
             int need = it.d.mag - it.mag, left = Inv.Consume(g, id, need); it.mag += need - left; it.magId = id; pl.reload = null;
         }
@@ -152,7 +170,7 @@ namespace S20.Sim
         /// <summary>Начинает применять вещь. it и cont заданы, когда игрок выбрал стопку в сетке: своей, ящика или тела.</summary>
         public bool UseItem(Player pl, string id, Item it = null, Grid g = null, Cont cont = null)
         {
-            if (!Data.items.TryGetValue(id, out var d) || (d.cat != "med" && d.cat != "food") || pl.dead || pl.use != null || pl.roll != null || pl.climb != null || (it == null && Inv.Count(pl.p.Bags(), o => o.id == id) == 0)) return false;
+            if (!Data.items.TryGetValue(id, out var d) || (d.cat != "med" && d.cat != "food") || pl.dead || pl.use != null || pl.climb != null || (it == null && Inv.Count(pl.p.Bags(), o => o.id == id) == 0)) return false;
             pl.use = new UseState { id = id, total = d.use, it = it, g = g, cont = cont }; pl.reload = null; Emit(new Ev { t = "use", who = pl.id, cat = d.cat, id = id, x = pl.x, y = pl.y }); return true;
         }
         /// <summary>Бросает применять вещь. Она остаётся целой.</summary>
@@ -160,7 +178,7 @@ namespace S20.Sim
         static bool Spend(Grid g, Item it) { if (g == null || !g.items.Contains(it)) return false; if (--it.n <= 0) g.Take(it.uid); return true; }
         void FinishUse(Player pl)
         {
-            var u = pl.use; var d = Data.items[u.id]; pl.use = null; bool ok = false;
+            var u = pl.use; var d = Data.items[u.id]; pl.use = null; bool ok = false; if (mirror) return;
             if (u.it != null) { ok = Spend(u.g, u.it); if (ok && u.cont != null) u.cont.stamp++; if (!ok) foreach (var g in pl.p.Bags()) if (Spend(g, u.it)) { ok = true; break; } }
             if (!ok && Inv.Consume(pl.p.Bags(), d.id, 1) > 0) return;
             if (d.cat == "med") { pl.heal = new HealState { rate = d.heal / d.dur, t = d.dur }; pl.burn = 0; }
@@ -171,11 +189,63 @@ namespace S20.Sim
         public void Step(double dt)
         {
             t += dt;
-            foreach (var pl in players.Values) { pl.px = pl.x; pl.py = pl.y; pl.pz = pl.z; pl.pface = pl.face; pl.pcrouch = pl.crouch; pl.plean = pl.lean; pl.pads = pl.ads; pl.proll = pl.roll?.t ?? 0; }
+            foreach (var pl in players.Values) Prev(pl);
             foreach (var n in npcs) { n.px = n.x; n.py = n.y; n.pz = n.z; n.pcrouch = n.crouch; n.pface = n.yaw; }
-            foreach (var pl in players.Values) if (!pl.dead) StepPlayer(pl, dt);
-            Update(dt); StepBullets(dt);
+            foreach (var pl in players.Values) if (!pl.dead && !pl.gone) { if (drive != null) drive(pl, dt); else StepPlayer(pl, dt); }
+            Update(dt); StepBullets(dt); if (multi) Remember();
         }
+        /// <summary>Запоминает состояние до шага.</summary>
+        internal static void Prev(Player pl) { pl.px = pl.x; pl.py = pl.y; pl.pz = pl.z; pl.pface = pl.face; pl.pcrouch = pl.crouch; pl.plean = pl.lean; pl.pads = pl.ads; }
+
+        /* ---------- Столкновения игроков ---------- */
+        internal delegate bool Seen(Player o, double view, out Past s); /// <summary>У клиента: где чужая фигура была в указанный миг.</summary>
+        internal Seen seen;
+        /// <summary>Наименьшее расстояние между двумя игроками и скорость, с которой расходятся оказавшиеся друг в друге.</summary>
+        public const double SIDE = 0.62; const double PART = 2;
+        /// <summary>
+        /// Игроки в рейде не проходят друг сквозь друга. Сдвигается тот, чей шаг считается, остальные стоят там, где он их видел: сервер и клиент получают одно и то же.
+        /// Идущий навстречу на самом деле уже ближе, чем на экране, поэтому к месту, где он сейчас должен быть, подойти тоже нельзя. В баре столкновений нет. x0, y0: место до шага.
+        /// </summary>
+        void Shoulder(Player pl, double x0, double y0, double dt)
+        {
+            pl.touch = Math.Max(0, pl.touch - dt); if (kind == "bar" || players.Count < 2) return;
+            foreach (var o in players.Values)
+            {
+                if (o == pl || o.dead || o.gone || Math.Abs(o.x - pl.x) > 4 || Math.Abs(o.y - pl.y) > 4) continue; double x = o.x, y = o.y, z = o.z, tall = o.Tall, vx = 0, vy = 0;
+                if (seen != null) { if (seen(o, pl.view, out var s)) { x = s.x; y = s.y; z = s.z; vx = s.vx; vy = s.vy; tall = U.Lerp(TALL, TALL_LOW, s.crouch); } } else if (Rewind(o, pl.back, out var now)) { x = o.x; y = o.y; z = o.z; vx = o.vx; vy = o.vy; tall = o.Tall; Put(o, now); }
+                if (pl.z > z + tall - 0.1 || pl.z + pl.Tall < z + 0.1) continue;
+                // Предсказанное место дальше самого игрока не уходит: встречный тоже в него упрётся
+                double v = U.Hypot(vx, vy); if (v > 0.2 && pl.lead > 0) { double ux = vx / v, uy = vy / v, L = v * pl.lead, wx = x - x0, wy = y - y0, b = wx * ux + wy * uy, c = wx * wx + wy * wy - SIDE * SIDE, q = b * b - c; if (c <= 0) L = 0; else if (b < 0 && q > 0) L = Math.Min(L, -b - Math.Sqrt(q)); Part(pl, o, x + ux * L, y + uy * L, x0, y0, 0); }
+                Part(pl, o, x, y, x0, y0, PART * dt);
+            }
+        }
+
+        /// <summary>Не подпускает игрока к точке ближе SIDE. Кто уже внутри, выходит не рывком, за шаг не больше чем на free.</summary>
+        static void Part(Player pl, Player o, double x, double y, double x0, double y0, double free)
+        {
+            double dx = pl.x - x, dy = pl.y - y, d = U.Hypot(dx, dy); if (d >= SIDE) return; pl.touch = 0.25; double to = Math.Min(SIDE, U.Hypot(x0 - x, y0 - y) + free); if (to <= d) return;
+            if (d < 1e-3) { dx = string.CompareOrdinal(pl.id, o.id) < 0 ? -1 : 1; dy = 0; d = 1; } pl.x = x + dx / d * to; pl.y = y + dy / d * to;
+        }
+
+        /* ---------- Поправка на задержку ---------- */
+        const int PAST = 32;
+        void Remember() { foreach (var n in npcs) if (!n.dead) Remember(n, 0); foreach (var p in players.Values) if (!p.dead) Remember(p, p.lean); }
+        void Remember(Ent e, double lean) { e.past ??= new Past[PAST]; e.past[e.pastN++ % PAST] = new Past { t = t, x = e.x, y = e.y, z = e.z, yaw = e.yaw, crouch = e.crouch, lean = lean, vx = e.vx, vy = e.vy }; }
+        /// <summary>Ставит сущность туда, где она была back секунд назад: стрелок видел её именно там. now: что вернуть на место.</summary>
+        bool Rewind(Ent e, double back, out Past now)
+        {
+            var pl = e as Player; now = new Past { x = e.x, y = e.y, z = e.z, yaw = e.yaw, crouch = e.crouch, lean = pl?.lean ?? 0, vx = e.vx, vy = e.vy }; if (back <= 0 || e.past == null || e.pastN == 0) return false; double at = t - back;
+            int have = Math.Min(e.pastN, PAST); Past b = e.past[(e.pastN - 1) % PAST]; if (at >= b.t) return false;
+            for (int i = 2; i <= have; i++)
+            {
+                var a = e.past[(e.pastN - i) % PAST]; if (a.t > at && i < have) { b = a; continue; }
+                double k = b.t > a.t ? U.Clamp((at - a.t) / (b.t - a.t), 0, 1) : 0; Put(e, new Past { x = U.Lerp(a.x, b.x, k), y = U.Lerp(a.y, b.y, k), z = U.Lerp(a.z, b.z, k), yaw = a.yaw + U.AngDiff(a.yaw, b.yaw) * k, crouch = U.Lerp(a.crouch, b.crouch, k), lean = U.Lerp(a.lean, b.lean, k), vx = U.Lerp(a.vx, b.vx, k), vy = U.Lerp(a.vy, b.vy, k) }); return true;
+            }
+            return false;
+        }
+        static void Put(Ent e, Past s) { e.x = s.x; e.y = s.y; e.z = s.z; e.yaw = s.yaw; e.crouch = s.crouch; e.vx = s.vx; e.vy = s.vy; if (e is Player p) p.lean = s.lean; }
+        /// <summary>Поле аномалии, которое тянет или тормозит. Часть шага игрока, чтобы клиент считал её так же, как сервер.</summary>
+        protected virtual void Drag(Player p, double dt) { }
         protected virtual void Update(double dt) { }
         public virtual void Noise(double x, double y, double R, Ent src) { }
         /// <summary>Шаги и приземление. Слышны вблизи, на карте не отмечаются.</summary>
@@ -193,7 +263,7 @@ namespace S20.Sim
             return a < 0.42 ? a : flat < 1.5 && Math.Abs(U.AngDiff(yaw, Math.Atan2(dy, dx))) < 0.6 ? 0.42 + a * 0.1 : double.PositiveInfinity;
         }
 
-        void StepPlayer(Player pl, double dt)
+        internal void StepPlayer(Player pl, double dt)
         {
             var i = pl.input; var st = pl.p.Derive(pl.buffs); var knife = pl.active == "knife" ? pl.p.equip["knife"]?.d : null;
             pl.st = st; pl.yaw = i.yaw; pl.pitch = U.Clamp(i.pitch, -1.5, 1.5); pl.fireT += dt; pl.meleeT += dt; pl.hurtT += dt; pl.dryT -= dt; pl.cd -= dt; pl.low -= dt; pl.bloom = Math.Max(0, pl.bloom - dt * 0.09); pl.slow = Math.Max(0, pl.slow - dt);
@@ -208,27 +278,19 @@ namespace S20.Sim
             double v = (pl.sprint ? SPRINT : WALK) * st.speed * (knife != null ? 1 + knife.move : 1) * U.Lerp(1, 0.48, pl.crouch) * (i.my < -0.1 ? 0.8 : 1);
             if (i.aim && !pl.sprint) v *= 0.62; if (pl.use != null) v *= 0.6; if (pl.slow > 0) v *= 0.4; if (pl.wet) v *= U.Lerp(0.85, 0.55, U.Smooth(0.1, 0.8, water));
             if (!pl.air && L > 0.01) { var (gx, gy) = map.land.Slope(pl.x, pl.y); v *= 1 - U.Clamp((gx * dx + gy * dy) * 0.5, -0.06, 0.36); }
-            if (pl.roll != null)
-            {
-                pl.roll.t += dt; double k = 1 - pl.roll.t / ROLL_T * 0.35; pl.vx = pl.roll.dx * ROLL_V * k; pl.vy = pl.roll.dy * ROLL_V * k;
-                pl.face = U.TurnTo(pl.face, Math.Atan2(pl.roll.dy, pl.roll.dx), 30 * dt); if (pl.roll.t >= ROLL_T) pl.roll = null;
-            }
-            else
-            {
-                double a = 1 - Math.Exp(-dt * (pl.air ? 2.2 : 13)); pl.vx += (dx * v - pl.vx) * a; pl.vy += (dy * v - pl.vy) * a;
-                pl.face = U.TurnTo(pl.face, pl.sprint ? Math.Atan2(dy, dx) : pl.yaw, (pl.sprint ? 12 : 20) * dt);
-            }
+            double pull = 1 - Math.Exp(-dt * (pl.air ? 2.2 : 13)); pl.vx += (dx * v - pl.vx) * pull; pl.vy += (dy * v - pl.vy) * pull; pl.face = U.TurnTo(pl.face, pl.sprint ? Math.Atan2(dy, dx) : pl.yaw, (pl.sprint ? 12 : 20) * dt);
             if (pl.sprint) { pl.stam -= SPRINT_COST * dt; pl.stamWait = 0.5; } else if ((pl.stamWait -= dt) <= 0) pl.stam += STAM_REGEN * st.stam * dt * (L != 0 ? 0.75 : 1);
-            pl.stam = U.Clamp(pl.stam, 0, 100);
+            pl.stam = (pl.cheat & Cheat.Stamina) != 0 ? 100 : U.Clamp(pl.stam, 0, 100);
             if (pl.climb != null) StepClimb(pl, dt);
             else
             {
-                pl.x += pl.vx * dt; pl.y += pl.vy * dt; double ox = pl.x, oy = pl.y; space.Slide(pl, BODY_R, pl.z, pl.z + pl.Tall, pl.air ? 0.26 : STEP); Vertical(pl, i, dt);
-                // Упёрся в стену: скорость гаснет в сторону стены
+                double x0 = pl.x, y0 = pl.y; pl.x += pl.vx * dt; pl.y += pl.vy * dt; double ox = pl.x, oy = pl.y; Shoulder(pl, x0, y0, dt); space.Slide(pl, BODY_R, pl.z, pl.z + pl.Tall, pl.air ? 0.26 : STEP); Vertical(pl, i, dt);
+                // Упёрся в стену или в человека: скорость гаснет в их сторону
                 ox = pl.x - ox; oy = pl.y - oy; double push = U.Hypot(ox, oy); if (push > 1e-6) { ox /= push; oy /= push; double into = pl.vx * ox + pl.vy * oy; if (into < 0) { pl.vx -= ox * into; pl.vy -= oy * into; } }
             }
-            pl.speed = pl.climb != null ? 0 : U.Hypot(pl.vx, pl.vy); if (pl.sprint || pl.roll != null || pl.climb != null) pl.low = 0.2; Lean(pl, i, dt);
-            if (!pl.air && pl.speed > 0.8 && (pl.stepT -= dt * pl.speed) < 0) { pl.stepT = 2.4; Footfall(pl, pl.sprint ? 15 : pl.crouch > 0.5 ? 2 : 6.5); }
+            pl.speed = pl.climb != null ? 0 : U.Hypot(pl.vx, pl.vy); if (pl.sprint || pl.climb != null) pl.low = 0.2; Lean(pl, i, dt);
+            if (!pl.air && pl.speed > 0.8 && (pl.stepT -= dt * pl.speed) < 0) { pl.stepT = 2.4; Step(pl, pl.sprint ? 15 : pl.crouch > 0.5 ? 2 : 6.5); }
+            Drag(pl, dt);
 
             if (pl.reload != null && (pl.reload.t += dt) >= pl.reload.total) FinishReload(pl);
             if (pl.use?.cont != null && U.Dist(pl.use.cont, pl) > USE_REACH) CancelUse(pl); // отошёл от ящика, из которого лечился
@@ -237,7 +299,7 @@ namespace S20.Sim
             if (st.regen != 0) pl.hp = Math.Min(100, pl.hp + st.regen * dt);
             foreach (var b in pl.buffs) b.t -= dt; pl.buffs.RemoveAll(b => b.t <= 0);
             if (pl.burn > 0) { pl.burn -= dt; Damage(pl, 5 * dt, new Hurt { kind = "burn" }); }
-            var held = Weapon(pl)?.d; bool raise = i.aim && held != null && held.cat != "knife" && !pl.sprint && pl.roll == null && pl.climb == null && pl.use == null && pl.cd < 0.4 + (pl.fireT < 2 ? 9 : 0) && pl.reload == null && kind != "bar";
+            var held = Weapon(pl)?.d; bool raise = i.aim && held != null && held.cat != "knife" && !pl.sprint && pl.climb == null && pl.use == null && pl.cd < 0.4 + (pl.fireT < 2 ? 9 : 0) && pl.reload == null && kind != "bar";
             pl.ads = U.Clamp(pl.ads + (raise ? dt : -dt) / AdsTime(held), 0, 1); pl.cone = Cone(pl, st); if (i.fire && !pl.held) pl.queued = true; if (!i.fire && pl.cd > 0.16) pl.queued = false;
             if ((i.fire || pl.queued) && kind != "bar") Attack(pl, st); pl.held = i.fire; if (pl.strike > 0 && (pl.strike -= dt) <= 0) Stab(pl);
             if (pl.open != null && U.Dist(pl, pl.open) > 3.4) { pl.open = null; Emit(new Ev { t = "closeloot", who = pl.id }); }
@@ -247,7 +309,7 @@ namespace S20.Sim
         {
             // Прыжок, зажатый до самого препятствия, переходит в перелезание: ловить момент нажатия не нужно
             if (!i.jump) pl.jumped = pl.hop = false; else if ((!pl.jumped || pl.hop && pl.air) && Climb(pl, i)) return;
-            if (i.jump && !pl.jumped && !pl.air && pl.roll == null && pl.stam >= JUMP_COST && pl.slow <= 0) { pl.jumped = pl.hop = true; pl.air = true; pl.vz = JUMP_V * (pl.wet ? 0.7 : 1); pl.fell = 0; pl.stam -= JUMP_COST; pl.stamWait = 0.6; Emit(new Ev { t = "jump", who = pl.id, x = pl.x, y = pl.y, z = pl.z }); }
+            if (i.jump && !pl.jumped && !pl.air && pl.stam >= JUMP_COST && pl.slow <= 0) { pl.jumped = pl.hop = true; pl.air = true; pl.vz = JUMP_V * (pl.wet ? 0.7 : 1); pl.fell = 0; pl.stam -= JUMP_COST; pl.stamWait = 0.6; Emit(new Ev { t = "jump", who = pl.id, x = pl.x, y = pl.y, z = pl.z }); }
             if (!pl.air)
             {
                 double s = space.Support(pl.x, pl.y, BODY_R * 0.7, pl.z, STEP); if (s < pl.z - 0.55) { pl.air = true; pl.vz = 0; pl.fell = 0; }
@@ -255,15 +317,16 @@ namespace S20.Sim
             }
             pl.vz -= GRAVITY * dt; double roof = space.Ceiling(pl.x, pl.y, 0.24, pl.z); pl.z += pl.vz * dt; if (pl.vz > 0 && pl.z + pl.Tall > roof - 0.04) { pl.z = Math.Max(pl.pz, roof - 0.04 - pl.Tall); pl.vz = 0; }
             double b = space.Support(pl.x, pl.y, BODY_R * 0.7, pl.z, pl.vz <= 0 ? 0.26 : 0.02); if (pl.vz > 0 || pl.z > b) { if (pl.vz > 0 && pl.z < b) pl.z = b; return; }
-            double hit = -pl.vz; pl.z = b; pl.vz = 0; pl.air = false; Emit(new Ev { t = "land", who = pl.id, x = pl.x, y = pl.y, z = pl.z, r = hit }); Footfall(pl, 4 + hit); if (hit > 9.5) Damage(pl, (hit - 9.5) * 11, new Hurt { kind = "fall" });
+            double hit = -pl.vz; pl.z = b; pl.vz = 0; pl.air = false; Emit(new Ev { t = "land", who = pl.id, x = pl.x, y = pl.y, z = pl.z, r = hit }); Step(pl, 4 + hit); if (hit > 9.5) Damage(pl, (hit - 9.5) * 11, new Hurt { kind = "fall" });
         }
+        void Step(Player pl, double R) { if (!mirror) Footfall(pl, R); }
         /// <summary>
         /// Прыжок на ходу перед препятствием не выше груди: игрок опирается рукой и перелезает. Тонкое переваливает на ту сторону,
         /// на широкое встаёт. Если наверху тесно или за препятствием некуда приземлиться, получается обычный прыжок.
         /// </summary>
         bool Climb(Player pl, PlayerInput i)
         {
-            if (i.my < 0.3 || pl.roll != null || pl.stam < CLIMB_COST || pl.slow > 0) return false;
+            if (i.my < 0.3 || pl.stam < CLIMB_COST || pl.slow > 0) return false;
             // Высота считается от опоры: из прыжка нельзя дотянуться выше, чем с места
             double foot = pl.air ? space.Support(pl.x, pl.y, BODY_R * 0.7, pl.z, 0.02) : pl.z, fx = Math.Cos(pl.yaw), fy = Math.Sin(pl.yaw), nx = 0, ny = 0, near = double.PositiveInfinity; if (pl.z - foot > JUMP_V * JUMP_V / GRAVITY / 2 + 0.1) return false;
             foreach (double side in new[] { 0, -0.2, 0.2 })
@@ -285,7 +348,7 @@ namespace S20.Sim
             if (over) { double x = bx + dx * land, y = by + dy * land, low = space.Support(x, y, BODY_R * 0.7, top, 0.05); over = top - low < 2.8 && top - low > 0.3 && !space.Blocked(x, y, BODY_R * 0.95, low + STEP, low + TALL_LOW) && Open(0, land, 0.27, top); }
             if (!over && (end - a < 0.25 || !Open(0, stand, 0.27, top))) return false; double to = over ? land : stand, run = Math.Min(1, U.Hypot(pl.vx, pl.vy) / SPRINT);
             pl.climb = new ClimbState { T = (0.36 + 0.2 * (top - pl.z) + 0.1 * to) * (1 - 0.18 * run) * (pl.st != null && pl.st.over > 0 ? 1.25 : 1), x0 = pl.x, y0 = pl.y, z0 = pl.z, x1 = bx + dx * to, y1 = by + dy * to, top = top, dx = dx, dy = dy, ex = bx + dx * a, ey = by + dy * a, over = over };
-            pl.jumped = true; pl.hop = pl.air = false; pl.vz = 0; pl.vx = pl.vy = 0; pl.sprint = false; pl.reload = null; CancelUse(pl); pl.strike = 0; pl.queued = false; pl.stam -= CLIMB_COST; pl.stamWait = 0.8; Emit(new Ev { t = "climb", who = pl.id, x = pl.x, y = pl.y, z = pl.z, r = top - pl.z }); Footfall(pl, 7); return true;
+            pl.jumped = true; pl.hop = pl.air = false; pl.vz = 0; pl.vx = pl.vy = 0; pl.sprint = false; pl.reload = null; CancelUse(pl); pl.strike = 0; pl.queued = false; pl.stam -= CLIMB_COST; pl.stamWait = 0.8; Emit(new Ev { t = "climb", who = pl.id, x = pl.x, y = pl.y, z = pl.z, r = top - pl.z }); Step(pl, 7); return true;
         }
         /// <summary>Сначала тело поднимается, потом переносится через край. Вниз на ту сторону игрок уже падает.</summary>
         void StepClimb(Player pl, double dt)
@@ -297,7 +360,7 @@ namespace S20.Sim
         /// <summary>Наклон в сторону. Стена рядом не даёт вынести голову.</summary>
         void Lean(Player pl, PlayerInput i, double dt)
         {
-            double want = pl.sprint || pl.roll != null || pl.climb != null || pl.air ? 0 : U.Clamp(i.lean, -1, 1) * LEAN, side = Math.Sign(want != 0 ? want : pl.lean);
+            double want = pl.sprint || pl.climb != null || pl.air ? 0 : U.Clamp(i.lean, -1, 1) * LEAN, side = Math.Sign(want != 0 ? want : pl.lean);
             if (side != 0) { double free = space.Cast(pl.x, pl.y, pl.z + U.Lerp(EYE, EYE_LOW, pl.crouch) - 0.1, -Math.Sin(pl.yaw) * side, Math.Cos(pl.yaw) * side, 0, LEAN + 0.2) - 0.2; want = side * Math.Min(Math.Abs(want), Math.Max(0, free)); if (Math.Abs(pl.lean) > Math.Max(0, free)) pl.lean = side * Math.Max(0, free); }
             double st = dt * LEAN * 6; pl.lean += U.Clamp(want - pl.lean, -st, st);
         }
@@ -313,36 +376,48 @@ namespace S20.Sim
         static double Bloom(string cls) => cls == "assault" ? 0.0045 : cls == "smg" ? 0.0035 : cls == "pistol" ? 0.007 : cls == "shotgun" ? 0.012 : 0.02;
         void Attack(Player pl, Derived st)
         {
-            if (pl.cd > 0 || pl.low > 0 || pl.roll != null || pl.climb != null || pl.use != null || pl.reload != null) return;
+            if (pl.cd > 0 || pl.low > 0 || pl.climb != null || pl.use != null || pl.reload != null) return;
             var it = Weapon(pl); if (it == null) return;
             if (pl.active == "knife")
             {
                 pl.queued = false; pl.cd = it.d.rate; pl.meleeT = 0; pl.strike = STRIKE; Emit(new Ev { t = "slash", who = pl.id, x = pl.x, y = pl.y }); return;
             }
             if (!Auto(it.d) && !pl.queued) return; pl.queued = false;
-            if (it.mag <= 0) { StartReload(pl); if (pl.reload == null && pl.dryT < 0.9) { Emit(new Ev { t = "dry", x = pl.x, y = pl.y }); pl.cd = 0.4; } return; }
+            bool free = (pl.cheat & Cheat.Ammo) != 0; if (free && it.mag <= 0) { it.mag = it.d.mag; it.magId = "ammo" + it.d.cal + "_" + it.d.tier; }
+            if (it.mag <= 0) { StartReload(pl); if (pl.reload == null && pl.dryT < 0.9) { Emit(new Ev { t = "dry", who = pl.id, x = pl.x, y = pl.y }); pl.cd = 0.4; } return; }
             var w = it.d; Data.items.TryGetValue(it.magId ?? "", out var a); double mul = a?.dmgMul ?? 1, pen = a?.pen ?? 0;
-            it.mag--; pl.cd = 60 / w.rpm; pl.fireT = 0;
+            if (!free) it.mag--; pl.cd = 60 / w.rpm; pl.fireT = 0; uint luck = Net ? Luck(pl) : 0; var rng = Net ? new Rng(luck ^ 0x9e3779b9u) : this.rng;
             // Отдача: прицел уходит вверх и немного вбок. Присед, прицел и навык её уменьшают
             double kick = w.recoil * Math.PI / 180 * U.Lerp(1, 0.82, pl.crouch) * U.Lerp(1.1, 0.9, pl.ads) * (1 - st.aim * 0.5) * rng.Range(0.88, 1.12), side = kick * 0.42 * (rng.F() + rng.F() - 1 + Math.Sin(it.mag * 0.7) * 0.45); var eye = pl.Eye;
-            Shoot(pl, w, eye.x, eye.y, eye.z, pl.yaw, pl.pitch, pl.cone, w.dmg * mul, pen, kick, side); pl.bloom = Math.Min(0.035, pl.bloom + Bloom(w.cls)); Noise(pl.x, pl.y, w.noise, pl);
+            Shoot(pl, w, eye.x, eye.y, eye.z, pl.yaw, pl.pitch, pl.cone, w.dmg * mul, pen, kick, side, luck); pl.bloom = Math.Min(0.035, pl.bloom + Bloom(w.cls)); if (!mirror) Noise(pl.x, pl.y, w.noise, pl);
         }
+        /// <summary>Случайное число выстрела. Клиент и сервер получают одно и то же, поэтому пули у обоих летят одинаково.</summary>
+        uint Luck(Player pl) { unchecked { uint h = (uint)map.seed * 2654435761u + (uint)pl.num * 40503u + ++pl.shots * 2246822519u; h ^= h >> 15; h *= 3266489917u; h ^= h >> 13; return h | 1; } }
         /// <summary>Лезвие дошло до цели: достаётся всем, кто стоит перед игроком на расстоянии вытянутой руки.</summary>
         void Stab(Player pl)
         {
-            var it = Weapon(pl); if (pl.active != "knife" || it == null) return;
-            for (int q = 0, c = npcs.Count; q < c; q++) { var n = npcs[q]; if (!n.dead && U.Dist(n, pl) < 1.7 + n.r && n.z < pl.z + 1.9 && n.z + n.Tall > pl.z - 0.6 && Math.Abs(U.AngDiff(pl.yaw, Math.Atan2(n.y - pl.y, n.x - pl.x))) < 0.7) Damage(n, it.d.dmg, new Hurt { kind = "melee", src = pl, pen = 0.4, at = true, x = n.x, y = n.y, z = n.Chest, dx = fx(pl), dy = fy(pl) }); }
+            var it = Weapon(pl); if (pl.active != "knife" || it == null || mirror) return;
+            void Cut(Ent n)
+            {
+                if (n == pl || n.dead || Math.Abs(n.x - pl.x) > 8 || Math.Abs(n.y - pl.y) > 8) return; bool moved = Rewind(n, pl.back, out var now), hit = U.Dist(n, pl) < 1.7 + n.r && n.z < pl.z + 1.9 && n.z + n.Tall > pl.z - 0.6 && Math.Abs(U.AngDiff(pl.yaw, Math.Atan2(n.y - pl.y, n.x - pl.x))) < 0.7; if (moved) Put(n, now);
+                if (hit) Damage(n, it.d.dmg, new Hurt { kind = "melee", src = pl, pen = 0.4, at = true, x = n.x, y = n.y, z = n.Chest, dx = fx(pl), dy = fy(pl) });
+            }
+            for (int q = 0, c = npcs.Count; q < c; q++) Cut(npcs[q]); if (players.Count > 1) foreach (var p in new List<Player>(players.Values)) if (!p.gone && !Same(p, pl)) Cut(p);
         }
         static double fx(Ent e) => Math.Cos(e.yaw); static double fy(Ent e) => Math.Sin(e.yaw);
         /// <summary>Выстрел из точки в сторону взгляда. Пули расходятся конусом.</summary>
-        public virtual void Shoot(Ent e, ItemDef w, double x, double y, double z, double yaw, double pitch, double spread, double dmg, double pen, double kickP = 0, double kickY = 0)
+        public virtual void Shoot(Ent e, ItemDef w, double x, double y, double z, double yaw, double pitch, double spread, double dmg, double pen, double kickP = 0, double kickY = 0, uint luck = 0)
+        {
+            if (mute) return; if (luck == 0 && multi) luck = (uint)(rng.F() * 4294967295.0) | 1; Bullets(e, w, x, y, z, yaw, pitch, spread, dmg, pen, luck != 0 ? new Rng(luck) : rng);
+            Emit(new Ev { t = "shot", who = e.id, x = x, y = y, z = z, yaw = yaw, pitch = pitch, cls = w.cls, silent = w.silent, @base = w.@base, npc = e is Npc, kickP = kickP, kickY = kickY, id = w.id, spread = spread, luck = luck });
+        }
+        internal void Bullets(Ent e, ItemDef w, double x, double y, double z, double yaw, double pitch, double spread, double dmg, double pen, Rng rng)
         {
             for (int i = 0; i < w.pellets; i++)
             {
                 double a = yaw + (rng.F() + rng.F() - 1) * spread, b = pitch + (rng.F() + rng.F() - 1) * spread, h = Math.Cos(b);
-                bullets.Add(new Bullet { id = Id(), x = x, y = y, z = z, x0 = x, y0 = y, z0 = z, dx = Math.Cos(a) * h, dy = Math.Sin(a) * h, dz = Math.Sin(b), v = w.speed * rng.Range(0.95, 1.05), max = w.range * 2.2, eff = w.range, dmg = dmg, pen = pen, src = e, tier = w.tier, cls = w.cls });
+                bullets.Add(new Bullet { id = ++shotIds, x = x, y = y, z = z, x0 = x, y0 = y, z0 = z, dx = Math.Cos(a) * h, dy = Math.Sin(a) * h, dz = Math.Sin(b), v = w.speed * rng.Range(0.95, 1.05), max = w.range * 2.2, eff = w.range, dmg = dmg, pen = pen, src = e, tier = w.tier, cls = w.cls, back = (e as Player)?.back ?? 0 });
             }
-            Emit(new Ev { t = "shot", who = e.id, x = x, y = y, z = z, yaw = yaw, pitch = pitch, cls = w.cls, silent = w.silent, @base = w.@base, npc = e is Npc, kickP = kickP, kickY = kickY });
         }
 
         /// <summary>Расстояние вдоль пули до вертикального цилиндра с высотами lo и hi. Бесконечность, если мимо.</summary>
@@ -365,20 +440,24 @@ namespace S20.Sim
         public double Trace(Ent src, double x, double y, double z, double dx, double dy, double dz, double max, out Ent hit)
         {
             hit = null; double best = space.Cast(x, y, z, dx, dy, dz, max); var b = new Bullet { x = x, y = y, z = z, dx = dx, dy = dy, dz = dz, v = max * 20 };
-            foreach (var n in npcs) if (n != src && !n.dead) { double h = Target(b, n, out _); if (h < best) { best = h; hit = n; } } foreach (var p in players.Values) if (p != src && !p.dead) { double h = Target(b, p, out _); if (h < best) { best = h; hit = p; } } return best;
+            foreach (var n in npcs) if (n != src && !n.dead) { double h = Target(b, n, out _); if (h < best) { best = h; hit = n; } } foreach (var p in players.Values) if (p != src && !p.dead && !p.gone) { double h = Target(b, p, out _); if (h < best) { best = h; hit = p; } } return best;
         }
-        void StepBullets(double dt)
+        internal void StepBullets(double dt)
         {
             for (int q = 0, cnt = bullets.Count; q < cnt; q++)
             {
                 var b = bullets[q]; double len = Math.Min(b.v * dt, b.max - b.d + 0.01), best = space.Cast(b.x, b.y, b.z, b.dx, b.dy, b.dz, len); Ent hit = null; string zone = null; bool wall = best < len - 1e-6; var col = space.hitCol; double nx = space.hitX, ny = space.hitY, nz = space.hitZ;
-                void Test(Ent e) { if (e == b.src || e.dead || e.faction == b.src.faction) return; double h = Target(b, e, out string z); if (h < best) { best = h; hit = e; zone = z; } }
-                foreach (var n in npcs) Test(n); foreach (var p in players.Values) Test(p);
+                void Test(Ent e)
+                {
+                    if (e == b.src || e.dead || Same(e, b.src)) return; double reach = b.v / 20 + 8; if (Math.Abs(e.x - b.x) > reach || Math.Abs(e.y - b.y) > reach) return;
+                    bool moved = Rewind(e, b.back, out var now); double h = Target(b, e, out string z); if (moved) Put(e, now); if (h < best) { best = h; hit = e; zone = z; }
+                }
+                foreach (var n in npcs) Test(n); foreach (var p in players.Values) if (!p.gone) Test(p);
                 b.x += b.dx * best; b.y += b.dy * best; b.z += b.dz * best; b.d += best;
                 if (hit != null)
                 {
-                    double fall = b.d > b.eff ? Math.Max(0.35, 1 - (b.d - b.eff) / b.eff) : 1, part = zone == "head" ? (b.src is Npc ? 1.5 : 2.2) : zone == "legs" ? 0.7 : 1;
-                    Damage(hit, b.dmg * fall * part * (b.src is Npc ? (hit is Npc ? 0.4 : 0.6) : 1), new Hurt { kind = "bullet", zone = zone, src = b.src, pen = b.pen, at = true, x = b.x, y = b.y, z = b.z, dx = b.dx, dy = b.dy }); b.dead = true;
+                    double fall = b.d > b.eff ? Math.Max(0.35, 1 - (b.d - b.eff) / b.eff) : 1, part = zone == "head" ? (b.src is Npc || hit is Player ? 1.5 : 2.2) : zone == "legs" ? 0.7 : 1;
+                    Damage(hit, b.dmg * fall * part * (b.src is Npc ? (hit is Npc ? 0.4 : 0.6) : hit is Player ? 0.6 : 1), new Hurt { kind = "bullet", zone = zone, src = b.src, pen = b.pen, at = true, x = b.x, y = b.y, z = b.z, dx = b.dx, dy = b.dy }); b.dead = true;
                 }
                 else if (wall) { Emit(new Ev { t = "impact", x = b.x, y = b.y, z = b.z, dx = b.dx, dy = b.dy, dz = b.dz, nx = nx, ny = ny, nz = nz, kind = col == null ? "ground" : col.tag, who = b.src.id }); b.dead = true; }
                 else if (b.d >= b.max) b.dead = true;
@@ -389,14 +468,14 @@ namespace S20.Sim
         /// <summary>Весь урон проходит здесь. kind: bullet, melee, burn, anom, infect, fall.</summary>
         public void Damage(Ent e, double amount, Hurt o)
         {
-            if (e.dead || kind == "bar") return;
-            var pl = e as Player; bool direct = o.kind == "bullet" || o.kind == "melee";
-            if (pl != null && pl.roll != null && o.kind == "melee") return; // рывком уходят от удара, но не от пули
+            if (e.dead || kind == "bar" || mirror) return;
+            var pl = e as Player; if (pl != null && (pl.cheat & Cheat.God) != 0) return; bool direct = o.kind == "bullet" || o.kind == "melee";
+
             double prot = direct ? e.Prot * (1 - o.pen) : o.kind == "anom" && pl != null ? pl.p.Derive(pl.buffs).anom : 0, dmg = amount * (1 - prot);
             e.hp -= dmg; if (o.kind != "burn" && o.kind != "infect") e.hurtT = 0;
             if (direct)
             {
-                Emit(new Ev { t = "hit", who = e.id, player = pl != null, x = o.at ? o.x : e.x, y = o.at ? o.y : e.y, z = o.at ? o.z : e.Chest, zone = o.zone, dx = o.dx, dy = o.dy, dmg = dmg, byPlayer = o.src is Player, hasFrom = o.src != null, fx = o.src?.x ?? 0, fy = o.src?.y ?? 0, blood = (e as Npc)?.d.outfit != "welder" });
+                Emit(new Ev { t = "hit", who = e.id, player = pl != null, x = o.at ? o.x : e.x, y = o.at ? o.y : e.y, z = o.at ? o.z : e.Chest, zone = o.zone, dx = o.dx, dy = o.dy, dmg = dmg, byPlayer = o.src is Player, by = o.src?.id, hasFrom = o.src != null, fx = o.src?.x ?? 0, fy = o.src?.y ?? 0, blood = (e as Npc)?.d.outfit != "welder" });
                 if (o.src is Player s) s.run.dealt += dmg;
             }
             if (e is Npc n) OnNpcHurt(n, o);
@@ -408,7 +487,7 @@ namespace S20.Sim
         {
             Cont c = null; foreach (var k in conts) if (k.type == "ground" && U.Dist(k, pl) < 1.6 && k.grid.HasSpot(it)) { c = k; break; }
             if (c == null) { c = new Cont { id = Id(), type = "ground", name = "Вещи на земле", x = pl.x + Math.Cos(pl.yaw) * 0.8, y = pl.y + Math.Sin(pl.yaw) * 0.8, rot = pl.yaw, grid = new Grid(8, 8) }; space.Slide(c, 0.3, pl.z, pl.z + 1, STEP); Rest(c, pl); conts.Add(c); }
-            c.grid.Add(it); c.stamp++; Emit(new Ev { t = "drop", x = c.x, y = c.y }); return c;
+            c.grid.Add(it); c.stamp++; Emit(new Ev { t = "drop", who = pl.id, x = c.x, y = c.y }); return c;
         }
         /// <summary>Вещь, брошенная с кузова или ящика, остаётся на нём.</summary>
         void Rest(Cont c, Player pl) { double z = space.Support(c.x, c.y, 0.15, pl.z, STEP); if (z > Ground(c.x, c.y) + 0.12) c.z = z; }
@@ -417,7 +496,7 @@ namespace S20.Sim
         {
             var pk = pl.p.equip["pack"]; if (pk == null) return false; var d = pk.d; var g = new Grid(Math.Max(d.gw, d.w), d.gh + d.h);
             foreach (var o in pk.grid.items) g.Place(o, o.x, o.y, o.r); g.Place(new Item(pk.id), 0, d.gh, 0); pl.p.equip["pack"] = null;
-            var k = new Cont { id = Id(), type = "packdrop", tier = d.tier, name = d.name + " на земле", x = pl.x + Math.Cos(pl.yaw) * 0.5, y = pl.y + Math.Sin(pl.yaw) * 0.5, rot = pl.yaw, grid = g, searched = true }; space.Slide(k, 0.25, pl.z, pl.z + 1, STEP); Rest(k, pl); conts.Add(k); Emit(new Ev { t = "drop", x = pl.x, y = pl.y }); return true;
+            var k = new Cont { id = Id(), type = "packdrop", tier = d.tier, name = d.name + " на земле", x = pl.x + Math.Cos(pl.yaw) * 0.5, y = pl.y + Math.Sin(pl.yaw) * 0.5, rot = pl.yaw, grid = g, searched = true }; space.Slide(k, 0.25, pl.z, pl.z + 1, STEP); Rest(k, pl); conts.Add(k); Emit(new Ev { t = "drop", who = pl.id, x = pl.x, y = pl.y }); return true;
         }
     }
 }

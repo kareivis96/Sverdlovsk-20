@@ -1,0 +1,20 @@
+# Сервер Свердловска-20 из готовой папки.
+#   запустить:   docker compose up -d --build
+#   журнал:      docker compose logs -f
+#   остановить:  docker compose down        (игроки остаются в томе players)
+name: sverdlovsk20
+services:
+  server:
+    build: .
+    image: sverdlovsk20-server
+    restart: unless-stopped
+    environment:
+      S20_DEV: ${S20_DEV:-0}   # 1 разрешает меню разработчика
+    stop_grace_period: 15s
+    ports:
+      - "7979:7979/tcp"
+      - "7979:7979/udp"
+    volumes:
+      - players:/data
+volumes:
+  players:

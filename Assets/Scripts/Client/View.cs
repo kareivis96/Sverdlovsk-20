@@ -56,6 +56,8 @@ namespace S20.Client
         public bool? torchWant; public bool TorchOn => torchK > .3f;
         /// <summary>На что смотрит перекрестие: расстояние и живая цель.</summary>
         public double aimDist = 200; public Ent aimed; Vector3 aimDir, eye;
+        /// <summary>Поворот головы от туловища вправо и вверх, радианы. Оружие и пули остаются там, куда смотрит туловище: aimDir и body. Камера смотрит вдоль look.</summary>
+        public Vector2 head; Vector3 look; Quaternion body = Quaternion.identity;
         /// <summary>Вертикальный угол обзора в этом кадре, градусы.</summary>
         public float fov = 58; public bool title => room is MenuRoom; public Room Shown => room;
         /// <summary>Нога игрока, которая коснулась земли в этом кадре, или −1.</summary>
@@ -72,6 +74,18 @@ namespace S20.Client
             torch = L("Фонарь", LightType.Spot, LightShadows.None); torch.range = 64; torch.spotAngle = 42; torch.innerSpotAngle = 10; torch.color = V3.Hex("#fff1d6"); boom = L("Вспышка", LightType.Point, LightShadows.None); boom.range = 13; boom.color = V3.Hex("#ffb060"); near = L("Отсвет фонаря", LightType.Point, LightShadows.None); near.range = 6; near.color = V3.Hex("#ffe6bd");
             for (int i = 0; i < NL; i++) { var l = L("Лампа " + i, LightType.Point, i < NSH ? LightShadows.Soft : LightShadows.None); l.shadowNearPlane = .25f; pts[i] = new PLight { l = l }; }
             fx = new Fx(lib, root); hands = new Hands(lib, cam);
+            // Вторая камера снимает картинку для оптики. Обработку кадра она не делает: линза попадает в основной кадр и обрабатывается вместе с ним
+            var o = new GameObject("Оптика"); o.transform.SetParent(c.transform, false); scope = o.AddComponent<Camera>(); scope.enabled = false; scope.nearClipPlane = .06f; scope.farClipPlane = FAR; scope.allowHDR = true; scope.depth = cam.depth - 1; scope.cullingMask = ~(1 << Hands.LAYER); scope.aspect = 1; World.Cull(scope, 1); Shader.SetGlobalFloat("_S20Lens", 1e6f);
+            var b = scope.GetUniversalAdditionalCameraData(); b.renderPostProcessing = false; b.antialiasing = AntialiasingMode.None; b.requiresDepthTexture = true;
+        }
+        /// <summary>Камера оптики. Включена, только пока игрок смотрит в прицел.</summary>
+        public readonly Camera scope; RenderTexture pic; int warm;
+        void Scope(float v)
+        {
+            bool on = hands.Scoped || warm > 0; if (warm > 0) warm--; world.lens = on ? scope : null; if (scope.enabled != on) { scope.enabled = on; if (!on) Shader.SetGlobalFloat("_S20Lens", 1e6f); } if (!on) { hands.Picture(pic, false); return; }
+            int n = Mathf.Clamp(Mathf.RoundToInt(Screen.height * Sight.SIZE * 1.2f), 256, 1536); if (!pic || pic.width != n) { if (pic) { scope.targetTexture = null; pic.Release(); UnityEngine.Object.Destroy(pic); } pic = new RenderTexture(n, n, 24, RenderTextureFormat.DefaultHDR) { name = "Картинка в прицеле", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp }; }
+            scope.targetTexture = pic; scope.aspect = 1; scope.clearFlags = cam.clearFlags; scope.backgroundColor = cam.backgroundColor; float z = hands.Scoped ? hands.sight.zoom : 4, t = Mathf.Tan(v * Mathf.Deg2Rad / 2) * Sight.SIZE / z; scope.fieldOfView = 2 * Mathf.Atan(t) * Mathf.Rad2Deg; World.Cull(scope, z);
+            Shader.SetGlobalFloat("_S20Lens", .5f / t + .5f / Mathf.Tan(fov * Mathf.Deg2Rad / 2)); hands.Picture(pic, hands.def?.tier >= 4 || night || dark > .5f);
         }
 
         ColorAdjustments adj; float expo, bright; /// <summary>Яркость из настроек, от −1 до 1.</summary>
@@ -84,10 +98,16 @@ namespace S20.Client
         {
             Clear(); room = r; V3.land = r.map.land; bar = r.kind == "bar"; { var inf = r.map.areas?.Find(a => a.infected); Shader.SetGlobalVector("_S20Inf", inf != null ? new Vector4((float)inf.x, -(float)inf.y, (float)inf.r, 1) : Vector4.zero); }
             if (r.map.act != null) foreach (var a in r.map.act) if (a.npc != null) { var n = a.npc; var m = Lib.New("Actor"); var h = new Humanoid(lib, m, root, n.outfit, Math.Max(1, n.tier)); if (n.pack > 0) h.SetPack(n.pack); if (n.gun != null) h.SetGun(n.gun, n.gunTier); folk.Add(new Still { n = n, a = new Actor { rig = h, mat = m }, t = UnityEngine.Random.value * 9 }); }
-            wx = WEATHER.TryGetValue(r.map.weather, out var w) ? w : WEATHER["overcast"]; night = r.map.weather == "night"; Shader.SetGlobalVector("_S20Env", new Vector4(28, 42, wx.wet, wx.wind)); world = new World(r.map, lib, root); sun.color = V3.Hex(wx.sun); sun.intensity = wx.sunI; var sd = new Vector3(wx.dir.x, wx.dir.y, -wx.dir.z).normalized; sun.transform.rotation = Quaternion.LookRotation(-sd);
-            const float fk = .62f; var f = V3.Hex(wx.fog).linear * fk; Shader.SetGlobalVector("_S20Fog", new Vector4(f.r, f.g, f.b, wx.fogD)); Color Sky(string k) { var o = V3.Hex(k).linear * fk; o.a = 1; return o.gamma; } sky.SetColor("_Zen", Sky(wx.zen)); sky.SetColor("_Cloud", Sky(wx.cloud)); sky.SetColor("_Sun", V3.Hex(wx.sun)); sky.SetVector("_Dir", sd); sky.SetVector("_Cover", wx.cover); cam.clearFlags = bar ? CameraClearFlags.SolidColor : CameraClearFlags.Skybox; cam.backgroundColor = Color.black;
-            fx.Reset(r.map, r); dark = -1; torchK = 0; frame = 0; shake = dip = dipV = roll = flash = deadT = 0; flinch = default; torchWant = null; later.Clear(); foreach (var n in r.npcs) if (n.dead) later.Add((time + .1, n.x + .3, n.y + .2, 1.9f, n)); // после возврата в рейд
+            world = new World(r.map, lib, root); SetWeather(); World.Cull(cam, 1); warm = r.kind == "bar" ? 0 : 3;
+            frame = 0; shake = dip = dipV = roll = flash = deadT = 0; flinch = default; later.Clear(); foreach (var n in r.npcs) if (n.dead) later.Add((time + .1, n.x + .3, n.y + .2, 1.9f, n)); // после возврата в рейд
             lamps = r.map.lights.Select(l => new Lamp { l = l, c = Fx.Lin(V3.Hex(l.color)), ph = UnityEngine.Random.value * 9 }).ToList(); fires.Clear(); fires.AddRange(r.map.props.Where(p => p.t == "fire")); hands.root.gameObject.SetActive(!title);
+        }
+        /// <summary>Свет, туман, небо и осадки. Меню разработчика меняет погоду на ходу, поэтому это отдельно от постройки сцены.</summary>
+        public void SetWeather()
+        {
+            var r = room; wx = WEATHER.TryGetValue(r.map.weather, out var w) ? w : WEATHER["overcast"]; night = r.map.weather == "night"; Shader.SetGlobalVector("_S20Env", new Vector4(28, 42, wx.wet, wx.wind)); sun.color = V3.Hex(wx.sun); sun.intensity = wx.sunI; var sd = new Vector3(wx.dir.x, wx.dir.y, -wx.dir.z).normalized; sun.transform.rotation = Quaternion.LookRotation(-sd);
+            const float fk = .62f; var f = V3.Hex(wx.fog).linear * fk; Shader.SetGlobalVector("_S20Fog", new Vector4(f.r, f.g, f.b, wx.fogD)); Color Sky(string k) { var o = V3.Hex(k).linear * fk; o.a = 1; return o.gamma; } sky.SetColor("_Zen", Sky(wx.zen)); sky.SetColor("_Cloud", Sky(wx.cloud)); sky.SetColor("_Sun", V3.Hex(wx.sun)); sky.SetVector("_Dir", sd); sky.SetVector("_Cover", wx.cover); cam.clearFlags = bar ? CameraClearFlags.SolidColor : CameraClearFlags.Skybox; cam.backgroundColor = Color.black;
+            fx.Reset(r.map, r); dark = -1; torchK = 0; torchWant = null;
         }
         public void Clear() { world?.Dispose(); world = null; foreach (var a in actors.Values) Free(a); actors.Clear(); foreach (var f in folk) Free(f.a); folk.Clear(); foreach (var m in marks.Values) UnityEngine.Object.Destroy(m); marks.Clear(); foreach (var b in boxes.Values) UnityEngine.Object.Destroy(b.g); boxes.Clear(); offs.Clear(); aimed = null; foreach (var p in pts) { p.src = null; p.k = 0; p.l.intensity = 0; } room = null; }
         void Free(Actor a) { a.rig.Destroy(); UnityEngine.Object.Destroy(a.mat); }
@@ -109,7 +129,8 @@ namespace S20.Client
         void PoseOf(Actor a, Ent e, float dt, double al)
         {
             var p = e as Player; var n = e as Npc; double f = p != null ? p.face : e.yaw, x = U.Lerp(e.px, e.x, al), y = U.Lerp(e.py, e.y, al), v = U.Hypot(e.vx, e.vy); bool beast = n != null && n.gun == null;
-            a.s = new Pose { x = x, y = y, z = U.Lerp(e.pz, e.z, al), yaw = e.pface + U.AngDiff(e.pface, f) * al, pitch = (float)e.pitch, crouch = (float)U.Lerp(e.pcrouch, e.crouch, al), lean = p != null ? (float)(p.lean / Room.LEAN) : 0, vx = e.vx, vy = e.vy, speed = p != null && p.air ? 0 : v, sprint = p != null ? p.sprint : n.gun != null && v > 4.6, roll = -1, reload = p != null ? p.reload != null ? (float)(p.reload.t / p.reload.total) : -1 : n.reload > 0 ? .5f : -1, fireT = (float)e.fireT, meleeT = (float)e.meleeT, hurtT = (float)e.hurtT, wind = n != null ? (float)n.wind : 0, dead = e.dead, beast = beast, crawl = n != null && n.d.crawl, hunch = beast ? .25f : 0, using_ = p?.use != null, fall = a.fall };
+            if (p != null) { x += p.ox; y += p.oy; } // поправка сервера расходится за несколько кадров, без рывка
+            a.s = new Pose { x = x, y = y, z = U.Lerp(e.pz, e.z, al) + (p?.oz ?? 0), yaw = e.pface + U.AngDiff(e.pface, f) * al, pitch = (float)e.pitch, crouch = (float)U.Lerp(e.pcrouch, e.crouch, al), lean = p != null ? (float)(p.lean / Room.LEAN) : 0, vx = e.vx, vy = e.vy, speed = p != null && p.air ? 0 : v, sprint = p != null ? p.sprint : n.gun != null && v > 4.6, reload = p != null ? p.reload != null ? (float)(p.reload.t / p.reload.total) : -1 : n.reload > 0 ? .5f : -1, fireT = (float)e.fireT, meleeT = (float)e.meleeT, hurtT = (float)e.hurtT, wind = n != null ? (float)n.wind : 0, dead = e.dead, beast = beast, crawl = n != null && n.d.crawl, hunch = beast ? .25f : 0, using_ = p?.use != null, fall = a.fall };
             a.rig.Update(dt, a.s); if ((frame + (n?.nid ?? 0)) % 10 == 0) { float d = World.Dim(world.Inside(x, y)); if (d != a.dim) a.mat.SetFloat("_Dim", a.dim = d); } if (n != null && n.d.cloak) { float cl = !e.dead ? Mathf.Clamp((float)n.cloak, .06f, 1) : 1; a.rig.SetShadow(cl > .5f); a.mat.SetFloat("_Fade", cl); } a.mat.SetFloat("_Flash", e.dead ? 0 : Mathf.Max(0, 1 - (float)e.hurtT / .14f));
         }
         void Show(Actor a, bool on) { if (a.on == on) return; a.on = on; a.rig.root.gameObject.SetActive(on); }
@@ -121,9 +142,9 @@ namespace S20.Client
             Shader.SetGlobalVector("_S20P", V3.At(px, py, pz)); Shader.SetGlobalVector("_S20Ey", cam.transform.position); Shader.SetGlobalFloat("_S20Bare", set.leaves ? 0 : 1); world.grassR = set.grass; world.Update(eye, px, py); var B = world.at; float dk = World.Dim(B); dark = dark < 0 ? dk : dark + (dk - dark) * Mathf.Min(1, dt * 3); Camera(dt, me, A, yaw, pitch, al);
             // Свет неба один на всех, сколько его доходит в помещение, знают сами материалы. Глаза привыкают к темноте
             var s = V3.Hex(wx.sky).linear * wx.skyI; var g = V3.Hex(wx.grd).linear * wx.skyI; Shader.SetGlobalVector("_S20Sky", s); Shader.SetGlobalVector("_S20Grd", g); float q = wx.sunI * .45f * (1 - dark), am = 1 - dark * .8f; var sc = V3.Hex(wx.sun).linear; fx.amb = new Vector3(s.r * am + sc.r * q, s.g * am + sc.g * q, s.b * am + sc.b * q); if (adj) adj.postExposure.value = expo + bright + Mathf.Min(.45f, dark * .8f);
-            bool lamp = torchWant ?? (night || dark > .62f); torchK += ((me.dead || bar || !lamp ? 0 : 1) - torchK) * Mathf.Min(1, dt * 10); torch.enabled = near.enabled = torchK > .02f; torch.intensity = torchK * Mathf.Lerp(270, 105, dark / .82f); near.intensity = torchK * .9f; var ct = cam.transform; { var tq = Quaternion.Slerp(torch.transform.rotation, Quaternion.LookRotation(aimDir), 1 - Mathf.Exp(-dt * 26)); torch.transform.SetPositionAndRotation(ct.position + ct.right * .1f - ct.up * .08f - tq * Vector3.forward * 6, tq); } near.transform.position = ct.position + ct.forward * .7f + ct.up * .35f;
+            bool lamp = torchWant ?? (night || dark > .62f); torchK += ((me.dead || bar || !lamp ? 0 : 1) - torchK) * Mathf.Min(1, dt * 10); torch.enabled = near.enabled = torchK > .02f; torch.intensity = torchK * Mathf.Lerp(270, 105, dark / .82f); near.intensity = torchK * .9f; var ct = cam.transform; { var tq = Quaternion.Slerp(torch.transform.rotation, Quaternion.LookRotation(aimDir), 1 - Mathf.Exp(-dt * 26)); torch.transform.SetPositionAndRotation(ct.position + body * new Vector3(.1f, -.08f, 0) - tq * Vector3.forward * 6, tq); } near.transform.position = ct.position + body * new Vector3(0, .35f, .7f);
             Lamps(dt); boom.intensity = Mathf.Max(0, boom.intensity - dt * 300); boom.enabled = boom.intensity > 0; People(me, dt, al); Folk(dt); Things(dt); if (!me.dead && !bar) Lasers(me); Tracers(me);
-            if (flash > 0) { flash -= dt; fx.Muzzle(hands.Muzzle, aimDir, me.p.equip[me.active]?.d.cls, (.7f + UnityEngine.Random.value * .5f) * (zoom > 2 ? .35f / zoom : 1)); } // в оптике вспышка не закрывает цель
+            if (flash > 0) { flash -= dt; fx.Muzzle(hands.Muzzle, aimDir, me.p.equip[me.active]?.d.cls, (.7f + UnityEngine.Random.value * .5f) * (hands.Scoped ? .5f : 1)); }
             for (int i = later.Count - 1; i >= 0; i--) if (time > later[i].t) { fx.Stain(later[i].x, later[i].y, later[i].s); later.RemoveAt(i); }
             fx.Update(dt, room, px, py, eye, B == null);
         }
@@ -132,7 +153,7 @@ namespace S20.Client
         {
             time += dt; frame++; Shader.SetGlobalFloat("_S20Time", (float)time); fx.Begin(); px = py = 50; pz = 0; world.grassR = 42; Folk(dt); torch.enabled = near.enabled = boom.enabled = false; foreach (var p in pts) p.l.enabled = false;
             var s = V3.Hex(wx.sky).linear * wx.skyI; var g = V3.Hex(wx.grd).linear * wx.skyI; Shader.SetGlobalVector("_S20Sky", s); Shader.SetGlobalVector("_S20Grd", g); fx.amb = new Vector3(.62f, .55f, .48f); if (adj) adj.postExposure.value = expo + bright;
-            float k = calm ? 0 : Mathf.Sin((float)time * .07f); cam.fieldOfView = fov = 40; cam.transform.position = eye = V3.At(46 + k * 1.6, 62.5, 1.75); cam.transform.LookAt(V3.At(45.5 + k * .8, 44, 3.3)); World.Cull(cam, 1.5f); world.zoom = 1.5f; world.Update(eye, px, py); Shader.SetGlobalVector("_S20P", V3.At(px, py, 0)); fx.Update(dt, room, px, py, eye, true);
+            float k = calm ? 0 : Mathf.Sin((float)time * .07f); cam.fieldOfView = fov = 40; cam.transform.position = eye = V3.At(46 + k * 1.6, 62.5, 1.75); cam.transform.LookAt(V3.At(45.5 + k * .8, 44, 3.3)); World.Cull(cam, 1.5f); world.zoom = world.wide = 1.5f; world.lens = null; scope.enabled = false; world.Update(eye, px, py); Shader.SetGlobalVector("_S20P", V3.At(px, py, 0)); fx.Update(dt, room, px, py, eye, true);
         }
         /// <summary>Угол по вертикали для заданного угла по горизонтали на экране 16:9.</summary>
         public static float Vertical(float h) => 2 * Mathf.Atan(Mathf.Tan(h * Mathf.Deg2Rad / 2) * 9 / 16) * Mathf.Rad2Deg;
@@ -143,22 +164,24 @@ namespace S20.Client
             double cr = U.Lerp(me.pcrouch, me.crouch, al), ln = U.Lerp(me.plean, me.lean, al), h = U.Lerp(Room.EYE, Room.EYE_LOW, cr) - Math.Abs(ln) * .12, sn = Math.Sin(yaw), cs = Math.Cos(yaw); var T = cam.transform; float bob = calm ? 0 : set.bob, go = me.air ? 0 : Mathf.Clamp01((float)me.speed / 4.2f), ads = hands.ads, amp = go * bob * (1 - ads * .85f) * Mathf.Lerp(1, 1.8f, me.sprint ? 1 : 0), st = A.man?.Stride ?? 0;
             trav += (amp - trav) * Mathf.Min(1, dt * 9); float bx = Mathf.Sin(st * Mathf.PI * 2) * .016f * trav, by = -Mathf.Abs(Mathf.Cos(st * Mathf.PI * 2)) * .026f * trav;
             for (float left = Mathf.Min(dt, .1f); left > 0; left -= .01f) { float q = Mathf.Min(left, .01f); dipV += (-dip * 190 - dipV * 20) * q; dip += dipV * q; }
-            // Наклон головы: выглядывание, рывок, поворот на бегу
-            float want = -(float)(ln / Room.LEAN) * 11 - (me.roll != null ? (float)(me.input.mx) * 5 : 0) + (me.climb != null && !calm ? 5 * set.bob * Mathf.Sin((float)(me.climb.t / me.climb.T) * Mathf.PI) : 0) - (calm ? 0 : (float)(me.vx * -sn + me.vy * cs) * .22f); roll += (want - roll) * Mathf.Min(1, dt * 12); flinch *= Mathf.Exp(-dt * 9); shake = Mathf.Max(0, shake - dt * 2.4f); float sh = calm ? 0 : shake * shake * 1.5f, t = (float)time;
+            // Наклон головы: выглядывание, перелезание, поворот на бегу
+            float want = -(float)(ln / Room.LEAN) * 11 + (me.climb != null && !calm ? 5 * set.bob * Mathf.Sin((float)(me.climb.t / me.climb.T) * Mathf.PI) : 0) - (calm ? 0 : (float)(me.vx * -sn + me.vy * cs) * .22f); roll += (want - roll) * Mathf.Min(1, dt * 12); flinch *= Mathf.Exp(-dt * 9); shake = Mathf.Max(0, shake - dt * 2.4f); float sh = calm ? 0 : shake * shake * 1.5f, t = (float)time;
             var p = V3.At(px - sn * (ln + bx), py + cs * (ln + bx), pz + h + by + dip); float extra = 0; if (me.dead) { deadT += dt; float k = Mathf.Clamp01(deadT / .75f); k = k * k; p.y = Mathf.Lerp(p.y, Mathf.Max((float)pz, V3.Ground(px, py)) + .24f, k); extra = 62 * k; } else deadT = 0;
-            eye = p; aimDir = V3.Dir(yaw, pitch); T.position = p; T.rotation = Quaternion.LookRotation(aimDir) * Quaternion.Euler(sh * (Mathf.PerlinNoise(t * 21, 0) - .5f) * 2 + flinch.y, sh * (Mathf.PerlinNoise(0, t * 21) - .5f) * 2 + flinch.x, roll + extra + sh * (Mathf.PerlinNoise(t * 17, 9) - .5f) * 2);
-            zoom = hands.def != null && ads > 0 ? Mathf.Pow(hands.sight.zoom, ads * ads * (3 - 2 * ads)) : 1; float v = Vertical(set.fov); fov = 2 * Mathf.Atan(Mathf.Tan(v * Mathf.Deg2Rad / 2) / zoom) * Mathf.Rad2Deg; cam.fieldOfView = fov; if (Mathf.Abs(zoom - world.zoom) > .05f) { world.zoom = zoom; World.Cull(cam, zoom); }
+            var jolt = Quaternion.Euler(sh * (Mathf.PerlinNoise(t * 21, 0) - .5f) * 2 + flinch.y, sh * (Mathf.PerlinNoise(0, t * 21) - .5f) * 2 + flinch.x, roll + extra + sh * (Mathf.PerlinNoise(t * 17, 9) - .5f) * 2);
+            eye = p; look = aimDir = V3.Dir(yaw, pitch); body = Quaternion.LookRotation(aimDir) * jolt; bool turned = head != default; if (turned) look = V3.Dir(yaw + head.x, pitch + head.y); T.SetPositionAndRotation(p, turned ? Quaternion.LookRotation(look) * jolt : body); hands.Face(body, turned);
+            // Оптика увеличивает только в линзе, остальной кадр почти не меняется
+            float aim = ads * ads * (3 - 2 * ads); zoom = hands.def != null && ads > 0 ? Mathf.Pow(hands.sight.zoom, aim) : 1; float all = hands.def != null && hands.sight.scope ? Mathf.Pow(1.12f, aim) : zoom, v = Vertical(set.fov); fov = 2 * Mathf.Atan(Mathf.Tan(v * Mathf.Deg2Rad / 2) / all) * Mathf.Rad2Deg; cam.fieldOfView = fov; world.zoom = zoom; if (Mathf.Abs(all - world.wide) > .02f) { world.wide = all; World.Cull(cam, all); }
             if (!me.dead) aimDist = room.Trace(me, p.x, -p.z, p.y, aimDir.x, -aimDir.z, aimDir.y, 220, out aimed); else aimed = null; if (aimed is Npc n && n.cloak < .4) aimed = null;
-            hands.Lens(fov); hands.Dim(dark); hands.Update(dt, me, al, st, yaw, pitch, (float)aimDist, bob, bar);
+            hands.Lens(fov); hands.Dim(dark); hands.Update(dt, me, al, st, yaw, pitch, (float)aimDist, bob, bar); Scope(v);
         }
         void Folk(float dt)
         {
-            foreach (var f in folk) { f.t += dt; var n = f.n; float to = !title && U.Dist(px, py, n.x, n.y) < 3.4 ? Mathf.Clamp((float)U.AngDiff(n.face, Math.Atan2(py - n.y, px - n.x)), -.9f, .9f) : Mathf.Sin(f.t * .4f) * .25f; f.look += (to - f.look) * Mathf.Min(1, dt * 4); f.a.rig.Update(dt, new Pose { x = n.x, y = n.y, z = V3.Ground(n.x, n.y), yaw = n.face + f.look * (n.sit ? .15f : .5f), sit = n.sit, look = f.look, roll = -1, reload = -1, fireT = 9, meleeT = 9, hurtT = 9 }); }
+            foreach (var f in folk) { f.t += dt; var n = f.n; float to = !title && U.Dist(px, py, n.x, n.y) < 3.4 ? Mathf.Clamp((float)U.AngDiff(n.face, Math.Atan2(py - n.y, px - n.x)), -.9f, .9f) : Mathf.Sin(f.t * .4f) * .25f; f.look += (to - f.look) * Mathf.Min(1, dt * 4); f.a.rig.Update(dt, new Pose { x = n.x, y = n.y, z = V3.Ground(n.x, n.y), yaw = n.face + f.look * (n.sit ? .15f : .5f), sit = n.sit, look = f.look, reload = -1, fireT = 9, meleeT = 9, hurtT = 9 }); }
         }
 
         void Lamps(float dt)
         {
-            float t = (float)time; var best = new List<Lamp>(); double lx = aimDir.x, ly = -aimDir.z;
+            float t = (float)time; var best = new List<Lamp>(); double lx = look.x, ly = -look.z;
             foreach (var p in lamps) { double dx = p.l.x - px, dy = p.l.y - py, d = U.Hypot(dx, dy); if (d > 60) continue; p.d = d * (dx * lx + dy * ly < -2 ? 1.8 : 1); best.Add(p); float k = (float)p.l.flick; p.f = k == 0 ? 1 : k > .5f ? (Mathf.Sin(t * 23 + p.ph) + Mathf.Sin(t * 37 + p.ph * 2) + Mathf.Sin(t * 5.3f + p.ph) > 1.4f - k ? .12f : 1) : 1 - k * (.5f + .5f * Mathf.Sin(t * 11 + p.ph) * Mathf.Sin(t * 7.3f + p.ph)); }
             best.Sort((a, b) => a.d.CompareTo(b.d)); var top = best.Take(NL).ToList(); foreach (var p in pts) if (p.src != null && !top.Contains(p.src)) { p.k -= dt * 5; if (p.k <= 0) { p.src = null; p.k = 0; } }
             foreach (var l in top) if (!pts.Any(p => p.src == l)) { var p = pts.FirstOrDefault(q => q.src == null); if (p != null) { p.src = l; p.k = 0; p.l.color = V3.Hex(l.l.color); p.l.range = (float)l.l.r * 1.25f; p.l.transform.position = V3.On(l.l.x, l.l.y, l.l.h + (l.l.h < 1.2 ? .35 : -.08)); } }
@@ -172,9 +195,15 @@ namespace S20.Client
             foreach (var n in room.npcs)
             {
                 double dx = n.x - px, dy = n.y - py, D = U.Hypot(dx, dy); if (D > far && !actors.ContainsKey(n.id)) continue; bool lying = n.dead && !actors.ContainsKey(n.id); var a = Get(n); if (D > far) { Show(a, false); if (D > far + 30 && !n.dead) { Free(a); actors.Remove(n.id); } continue; } Show(a, true);
-                if ((frame + n.nid) % 6 == 0) { var e = me.Eye; a.los = !n.dead && room.space.Clear(e.x, e.y, e.z, n.x, n.y, n.Top); } a.wait += dt; bool back = dx * aimDir.x - dy * aimDir.z < -3; int skip = D > 110 || back && D > 25 ? 3 : D > 60 || n.dead && D > 12 ? 2 : 1; if (!lying && (frame + n.nid) % skip != 0) continue; PoseOf(a, n, lying ? 1 : a.wait, al); a.wait = 0;
+                if ((frame + n.nid) % 6 == 0) { var e = me.Eye; a.los = !n.dead && room.space.Clear(e.x, e.y, e.z, n.x, n.y, n.Top); } a.wait += dt; bool back = dx * look.x - dy * look.z < -3; int skip = D > 110 || back && D > 25 ? 3 : D > 60 || n.dead && D > 12 ? 2 : 1; if (!lying && (frame + n.nid) % skip != 0) continue; PoseOf(a, n, lying ? 1 : a.wait, al); a.wait = 0;
             }
-            foreach (var p in room.players.Values) if (p != me) { var a = Get(p); Dress(a, p); PoseOf(a, p, dt, al); }
+            foreach (var p in room.players.Values)
+            {
+                if (p == me) continue; bool known = actors.TryGetValue(p.id, out var a); if (p.gone) { if (known) Show(a, false); continue; } double D = U.Dist(p.x, p.y, px, py); if (D > far) { if (known) Show(a, false); continue; }
+                a = Get(p); Show(a, true); if ((frame + p.num) % 6 == 0) { var e = me.Eye; a.los = room.space.Clear(e.x, e.y, e.z, p.x, p.y, p.dead ? p.z + .4 : p.Top); } Dress(a, p); PoseOf(a, p, dt, al);
+            }
+            // Игрок отключился или ушёл из бара
+            if (frame % 20 == 0) foreach (var id in actors.Keys.Where(k => k[0] == '@' && !room.players.ContainsKey(k)).ToList()) { Free(actors[id]); actors.Remove(id); }
         }
         /// <summary>Контейнеры, вещи на земле и метки над неосмотренным.</summary>
         void Things(float dt)
@@ -211,7 +240,7 @@ namespace S20.Client
         /// <summary>ЛЦУ игрока. Луч выходит из прибора на оружии и упирается туда, куда полетит пуля.</summary>
         void Lasers(Player me)
         {
-            var g = me.p.equip[me.active]?.d; if (set.laser && g?.cat == "weapon" && !me.sprint && me.roll == null && me.climb == null && me.use == null && me.reload == null && me.pads < .95 && hands.Laser is Vector3 from && aimDist > .7) fx.Laser(from, eye + aimDir * (float)Math.Min(aimDist, 160), eye, 1 - hands.ads * .6f, aimDist < 160);
+            var g = me.p.equip[me.active]?.d; if (set.laser && g?.cat == "weapon" && !me.sprint && me.climb == null && me.use == null && me.reload == null && me.pads < .95 && hands.Laser is Vector3 from && aimDist > .7) fx.Laser(from, eye + aimDir * (float)Math.Min(aimDist, 160), eye, 1 - hands.ads * .6f, aimDist < 160);
         }
         /// <summary>Пуля летит из глаз, а трассер выходит из дула и сходится с ней метров через двадцать.</summary>
         void Tracers(Player me)
@@ -225,18 +254,24 @@ namespace S20.Client
         /// <summary>Видно ли врага: между глазами и его головой нет преград.</summary>
         public bool Sees(string id) => actors.TryGetValue(id, out var a) && a.los && a.on;
         /// <summary>Место точки мира на экране: 0..1 слева направо и сверху вниз; z меньше нуля, если точка за камерой.</summary>
-        public Vector3 Project(double x, double y, double h) { var v = cam.WorldToViewportPoint(V3.At(x, y, h)); return new Vector3(v.x, 1 - v.y, v.z); }
+        public Vector3 Project(double x, double y, double h)
+        {
+            var w = V3.At(x, y, h); var v = cam.WorldToViewportPoint(w); if (!hands.Scoped || v.z <= 0) return new Vector3(v.x, 1 - v.y, v.z);
+            // Что попало в линзу, видно там, где его показывает линза. Что она закрыла собой, не видно
+            var s = scope.WorldToViewportPoint(w); var o = new Vector2(s.x - .5f, s.y - .5f); float asp = cam.aspect; if (o.magnitude < .46f) return new Vector3(.5f + (hands.at.x + o.x * hands.size) / asp, .5f - hands.at.y - o.y * hands.size, v.z);
+            return (new Vector2((v.x - .5f) * asp, v.y - .5f) - hands.at).magnitude < hands.size * .62f ? new Vector3(0, 0, -1) : new Vector3(v.x, 1 - v.y, v.z);
+        }
         /// <summary>Сколько высот экрана занимает один радиан в середине кадра.</summary>
         public float PerRad => .5f / Mathf.Tan(fov * Mathf.Deg2Rad / 2);
 
         /* ---------- События комнаты ---------- */
         public void Event(Ev e, Player me)
         {
-            bool mine = e.who == me.id; if (e.t != "shot" && e.t != "impact" && e.t != "hit" && e.t != "death" && e.t != "roll" && e.t != "land" && e.t != "drop" && e.t != "probe" && e.t != "playerdeath" && e.t != "zap" && e.t != "jump" && e.t != "climb" && e.t != "slash") return; if (U.Dist(e.x, e.y, px, py) > 170) return; double z = double.IsNaN(e.z) ? V3.Ground(e.x, e.y) : e.z;
+            bool mine = e.who == me.id; if (e.t != "shot" && e.t != "impact" && e.t != "hit" && e.t != "death" && e.t != "land" && e.t != "drop" && e.t != "probe" && e.t != "playerdeath" && e.t != "zap" && e.t != "jump" && e.t != "climb" && e.t != "slash") return; if (U.Dist(e.x, e.y, px, py) > 170) return; double z = double.IsNaN(e.z) ? V3.Ground(e.x, e.y) : e.z;
             switch (e.t)
             {
                 case "shot":
-                    if (mine) { hands.Kick(e.cls); fx.Shot(hands.Muzzle, aimDir, hands.Port, cam.transform.right, e.cls, e.silent, true); if (!e.silent) { flash = .045f; boom.transform.position = eye + aimDir * 1.1f; boom.intensity = 9; } shake = Mathf.Min(1, shake + (e.cls == "shotgun" ? .5f : e.cls == "sniper" ? .55f : e.cls == "pistol" ? .2f : .16f)); break; }
+                    if (mine) { hands.Kick(e.cls); fx.Shot(hands.Muzzle, aimDir, hands.Port, body * Vector3.right, e.cls, e.silent, true); if (!e.silent) { flash = .045f; boom.transform.position = eye + aimDir * 1.1f; boom.intensity = 9; } shake = Mathf.Min(1, shake + (e.cls == "shotgun" ? .5f : e.cls == "sniper" ? .55f : e.cls == "pistol" ? .2f : .16f)); break; }
                     { var d = V3.Dir(e.yaw, e.pitch); var p = V3.At(e.x, e.y, z) + d * .6f; if (actors.TryGetValue(e.who, out var a) && a.on && a.rig.meta?.muzzle is Vector3 m && a.man.GunShown) p = a.man.GunPoint(m); fx.Shot(p, d, p - d * .5f, new Vector3(-d.z, 0, d.x) * -1, e.cls, e.silent, false); if (!e.silent && boom.intensity < 6) { boom.transform.position = p + Vector3.up * .3f; boom.intensity = 18; } break; }
                 case "zap": fx.Zap(e.x, e.y, e.r); break;
                 case "impact": fx.Impact(V3.At(e.x, e.y, z), V3.At(e.dx, e.dy, e.dz), V3.At(e.nx, e.ny, e.nz).normalized, e.kind); break;
@@ -247,8 +282,10 @@ namespace S20.Client
                 case "slash": if (mine && !calm) { int s = hands.NextSwing; flinch += new Vector2(s == 0 ? -1.1f : s == 1 ? 1 : 0, s == 2 ? -.9f : .35f) * set.bob; } break;
                 case "climb": if (mine) dipV -= .5f; fx.Dust(e.x, e.y, 2, .4f); break;
                 case "jump": if (mine) dipV -= .35f; break; case "land": if (mine) dipV -= Mathf.Min(2.6f, (float)e.r * .3f); if (e.r > 5) fx.Dust(e.x, e.y, 5, .6f); break;
-                case "roll": if (mine) dipV -= 1.3f; fx.Dust(e.x, e.y, 5, .7f); break; case "drop": fx.Dust(e.x, e.y, 3, .5f); break; case "probe": for (int i = 0; i < 3; i++) fx.Dust(e.x, e.y, 9, 2.4f); break;
-                case "playerdeath": if (mine) { fx.Stain(e.x, e.y, 1.5f); shake = 1; } break;
+                case "drop": fx.Dust(e.x, e.y, 3, .5f); break; case "probe": for (int i = 0; i < 3; i++) fx.Dust(e.x, e.y, 9, 2.4f); break;
+                case "playerdeath":
+                    if (mine) { fx.Stain(e.x, e.y, 1.5f); shake = 1; break; }
+                    if (room.players.TryGetValue(e.who, out var q) && actors.TryGetValue(e.who, out var b)) b.fall = e.dx * Math.Cos(q.yaw) + e.dy * Math.Sin(q.yaw) > 0 ? -1 : 1; fx.Stain(e.x, e.y, 1.1f); later.Add((time + .5, e.x + .3, e.y + .2, 1.6f, null)); break;
             }
         }
     }

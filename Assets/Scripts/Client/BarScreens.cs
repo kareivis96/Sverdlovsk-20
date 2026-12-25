@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using S20.Sim;
+using S20.Sim.Net;
 using UnityEngine;
 using UnityEngine.UIElements;
 using static S20.Client.Ui;
@@ -26,9 +27,9 @@ namespace S20.Client
             int i = sell.FindIndex(q => q.uid == r.it.uid); if (i >= 0) sell.RemoveAt(i); else sell.Add(new Sold { c = r.from.c, uid = r.it.uid, n = r.it.n }); app.sfx.Ui("move"); Draw();
         }
         /// <summary>Товар лежит по клеткам, как вещи в схроне: сначала по видам, внутри вида от крупного к мелкому.</summary>
-        Grid Shelf(TraderDef t, List<(string id, int n)> list)
+        Grid Shelf(string key, List<(string id, int n)> list, int w = 0)
         {
-            float W = root.resolvedStyle.width; if (float.IsNaN(W) || W < 10) W = 1920; int w = Mathf.Clamp((int)((W - 1090) / Grids.C), 6, 12); string key = t.id + cat + lvl + w; if (shelf != null && key == shelfKey) return shelf;
+            float W = root.resolvedStyle.width; if (float.IsNaN(W) || W < 10) W = 1920; if (w == 0) w = Mathf.Clamp((int)((W - 1090) / Grids.C), 6, 12); key += w; if (shelf != null && key == shelfKey) return shelf;
             var g = new Grid(w, 80); var ord = Data.cats.Keys.ToList(); foreach (var it in list.Select(q => new Item(q.id, q.n)).OrderBy(o => ord.IndexOf(o.d.cat)).ThenByDescending(o => o.d.w * o.d.h).ThenBy(o => o.d.cls).ThenBy(o => o.d.tier)) if (g.FindSpot(it, out int x, out int y, out int r)) g.Place(it, x, y, r);
             var cut = new Grid(w, Math.Max(8, g.items.Count > 0 ? g.items.Max(o => o.y + o.H) : 0)); cut.items = g.items; shelfKey = key; return shelf = cut;
         }
@@ -39,7 +40,7 @@ namespace S20.Client
             var cats = t.stock.Select(x => Data.items[x.id].cat).Distinct().ToList(); var tiers = t.stock.Select(x => Data.items[x.id].tier).Distinct().OrderBy(x => x).ToList(); var list = t.stock.Where(x => (cat == "all" || Data.items[x.id].cat == cat) && (lvl == 0 || Data.items[x.id].tier == lvl)).ToList();
             VisualElement Chip(bool on, string text, Action f, int tier = 0) { var e = Tap(Div("chip" + (on ? " on" : ""), H(text)), () => { f(); scrolls.Remove("shop"); Draw(); }); if (tier > 0) e.style.borderBottomColor = Tier(tier); return e; }
             var chips = Div("chips", Chip(cat == "all", "Всё", () => cat = "all")); foreach (var c in cats) { var k = c; chips.Add(Chip(cat == c, Data.cats[c], () => cat = k)); } var chips2 = tiers.Count < 2 ? null : Div("chips", Chip(lvl == 0, "Любой уровень", () => lvl = 0)); if (chips2 != null) foreach (int q in tiers) { int k = q; chips2.Add(Chip(lvl == q, Data.tiers[q].name, () => lvl = k, q)); }
-            var goods = Shelf(t, list); var left = Div("col shop", Div("seller", Img(Portrait(id), "face"), Div("who", H(t.name, "nm"), T(t.role, "role"), T(t.hello, "say"))), chips, chips2, Scroll("shop", 610, grids.Grid("shop", goods, new GridLook { mark = it => Bought(it.id) > 0, badge = it => { int n = Bought(it.id); return n > 0 ? "+" + n : null; } })), T("Щелчок добавляет в покупки, с Shift сразу пять, правая кнопка убирает. Можно перетащить в середину.", "note wide")); left.style.width = goods.w * Grids.C + 16;
+            var goods = Shelf(t.id + cat + lvl, list); var left = Div("col shop", Div("seller", Img(Portrait(id), "face"), Div("who", H(t.name, "nm"), T(t.role, "role"), T(t.hello, "say"))), chips, chips2, Scroll("shop", 610, grids.Grid("shop", goods, new GridLook { mark = it => Bought(it.id) > 0, badge = it => { int n = Bought(it.id); return n > 0 ? "+" + n : null; } })), T("Щелчок добавляет в покупки, с Shift сразу пять, правая кнопка убирает. Можно перетащить в середину.", "note wide")); left.style.width = goods.w * Grids.C + 16;
 
             double b = buy.Sum(q => Data.items[q.id].price * q.n), s = sell.Sum(q => Profile.SellPrice(id, Own(q)) * q.n), net = s - b; bool bad = p.money + net < 0;
             VisualElement Line(ItemDef d, int n, double sum, Action less, Action more, Action rm) { var e = Div("ln", Ico(d.id), T(d.FullName, "nm"), Div("step", Tap(Div("b", H("−")), less), H(n + "", "c"), more != null ? Tap(Div("b", H("+")), more) : Div("b off", H("+"))), H(Money(sum), "sm"), Tap(Div("b rm", H("×")), rm)); e.style.borderLeftColor = Tier(d.tier); return grids.Tip(e, d.id); }
@@ -85,7 +86,7 @@ namespace S20.Client
         }
         void Make(string b)
         {
-            var r = app.Do(new Cmd { t = "craft", key = craftKey, tier = craftTier, @base = b }); if (!r.ok) return; app.sfx.Ui("craft"); if (r.up != null) { app.hud.Up(r.up); app.sfx.Ui("up"); } app.Say($"{Data.items[r.id].name}: готово, лежит в схроне" + (r.back > 0 ? $". Ресурсов вернулось: {r.back}" : ""), false);
+            app.Ask(new Cmd { t = "craft", key = craftKey, tier = craftTier, @base = b }, r => { if (!r.ok) return; app.sfx.Ui("craft"); if (r.up != null) { app.hud.Up(r.up); app.sfx.Ui("up"); } app.Say($"{Data.items[r.id].name}: готово, лежит в схроне" + (r.back > 0 ? $". Ресурсов вернулось: {r.back}" : ""), false); });
         }
         void BuyLack(List<(string id, int n)> miss)
         {
@@ -138,13 +139,26 @@ namespace S20.Client
         }
 
         /* ---------- Сборы и разговоры ---------- */
+        /// <summary>Сбор в общий рейд: отряд, очередь, рейды, которые ещё можно догнать.</summary>
+        VisualElement Crew()
+        {
+            var net = app.net; var q = net.queue; void Send(string t, int i = 0, int tier = 0) => app.Ask(new Cmd { t = t, i = i, tier = tier }, null); var squads = Div("chips"); for (int i = 1; i <= Lobby.SQUADS; i++) { int k = i; squads.Add(Tap(Div("chip" + (q.squad == k ? " on" : ""), H("Отряд " + k)), () => Send("squad", k))); }
+            var list = Div(null, q.list.Select((o, i) => Div("who2" + (o.nick == net.nick ? " own" : ""), H(o.nick, "a"), T((i >= Net.SEATS ? "следующий рейд, " : "") + "отряд " + o.squad, "b")))); if (q.list.Count == 0) list.Add(T("Пока никто не записался.", "note"));
+            var e = Div("col crew", H("Сбор в рейд", "h3"), squads, T("Один отряд начинает вместе, своих пули не ранят. Другие отряды начинают далеко от вас и вам враги.", "note wide"));
+            // Кнопка стоит над списком: иначе она съезжает из-под курсора, когда записывается кто-то ещё
+            e.Add(q.me ? Btn("Выйти из очереди", () => Send("unqueue"), "big fill-w") : Btn("Записаться в рейд", () => Send("queue", q.squad), "red big fill-w")); e.Add(left = H("", "left")); e.Add(H($"Записались, мест {Net.SEATS}", "h3 sp")); e.Add(list); e.Add(T($"Рейд уходит через минуту после первой записи. Если записались все, кто в баре, или набралось {Net.SEATS}, то через несколько секунд. Пока ждёте, ходите по бару.", "note wide"));
+            if (q.raids.Count > 0) { e.Add(H("Можно догнать", "h3 sp")); foreach (var (id, t, crew) in q.raids) { int k = id; e.Add(Div("who2", Div("a", T(string.Join(", ", crew)), T($"в рейде {Many((int)(t / 60) + 1, "минуту", "минуты", "минут")}", "b")), Btn("Догнать", () => Send("join", q.squad, k), "sm"))); } } CrewTick(); return e;
+        }
+        Label left;
+        /// <summary>Отсчёт в окне сбора.</summary>
+        void CrewTick() { if (name != "exit" || left == null || app.net == null) return; double u = app.net.queue.until; string s = u < 0 ? "" : "Уходит через " + Clock(Math.Max(0, u - Time.realtimeSinceStartupAsDouble)); if (left.text != s) { left.text = s; left.Show(s != ""); } }
         VisualElement Exit()
         {
             var p = P; var st = app.Me.st ?? p.Derive(); var bags = p.Bags(); var list = Div("check"); void Add(bool ok, string a, string b) => list.Add(Div(ok ? "ok" : "bad", Glyph(ok ? "check" : "siren"), T(a, "a"), H(b, "b"))); var w = new[] { "w1", "w2" }.Where(p.Armed).Select(s => p.equip[s]).ToList();
             Add(w.Count > 0, "Оружие", w.Count > 0 ? string.Join(", ", w.Select(o => o.d.name)) : "нет"); foreach (var o in w) { int am = S20.Sim.Inv.Count(bags, q => q.d.cat == "ammo" && q.d.cal == o.d.cal); Add(am + o.mag > o.d.mag, "Патроны " + Data.calibers[o.d.cal], $"{o.mag} в магазине, {am} в сумках"); } int med = S20.Sim.Inv.Count(bags, o => o.d.cat == "med");
             Add(p.equip["armor"] != null, "Костюм", p.equip["armor"]?.d.name ?? "нет"); Add(st.seal, "Заражённая область", st.seal ? "пройдёте" : "нужен ОЗК или «Заря»"); Add(med > 0, "Аптечки", med + ""); Add(p.equip["pack"] != null, "Рюкзак", p.equip["pack"]?.d.name ?? "нет"); Add(st.over <= 0, "Вес", $"{Num(st.weight)} из {Num(st.cap)} кг");
             var rules = Div("rules"); int k = 0; foreach (var s in new[] { "Город каждый раз собран заново. Старая карта не пригодится.", "В каждой из четырёх областей своё Окно. Два обычных открываются через пять минут.", "Одно Окно пропускает только без рюкзака, ещё одно только без брони. Эти два открыты сразу.", "Одна область заражена. Без научного костюма там не прожить и минуты.", "Через 25 минут Повтор. Кто остался, теряет всё, что было с собой." }) rules.Add(Div("row", H(++k + ".", "no"), T(s, "txt")));
-            return Frame("Гермодверь", Div("cols", Div("col", H("Перед выходом", "h3"), list, Btn("Поправить снаряжение", () => Open("inv"), "sm")), Div("col last", H("Порядок в Периметре", "h3"), rules, Btn("Войти в Периметр", app.ToRaid, "red big"))));
+            return Frame("Гермодверь", Div("cols", Div("col", H("Перед выходом", "h3"), list, Btn("Поправить снаряжение", () => Open("inv"), "sm")), app.Online ? Crew() : null, Div("col last", H("Порядок в Периметре", "h3"), rules, app.Online ? null : Btn("Войти в Периметр", app.ToRaid, "red big"))));
         }
         int talk;
         VisualElement Patron(int i)

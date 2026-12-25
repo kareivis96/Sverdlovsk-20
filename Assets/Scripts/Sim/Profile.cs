@@ -297,7 +297,7 @@ namespace S20.Sim
                 var g = c.GridOf(s.c); var it = g?.Find(s.uid);
                 if (it == null) return Res.Err("Предмета уже нет");
                 if (it.grid != null && it.grid.items.Count > 0) return Res.Err("Сначала разберите рюкзак");
-                double pr = SellPrice(trader, it); int n = Math.Min(it.n, s.n);
+                double pr = SellPrice(trader, it); int n = Math.Min(it.n, s.n); if (n <= 0) return Res.Err("Предмета уже нет");
                 if (pr == 0) return Res.Err($"{t.name} такое не берёт");
                 if (it.mag > 0 && Inv.Give(c.stash, it.magId, it.mag) > 0) return Res.Err("Патроны из магазина не помещаются в схрон");
                 sum += pr * n; it.n -= n; if (it.n <= 0) g.Take(it.uid);

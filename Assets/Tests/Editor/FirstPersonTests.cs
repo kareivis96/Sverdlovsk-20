@@ -98,11 +98,21 @@ namespace S20.Tests
             Assert.AreEqual(0, me.pitch, 1e-9); foreach (var id in new[] { "pm_1", "sks_1", "saiga_2", "sv98_2" }) { (room, me) = Field(null, id); Run(room, 1); room.events.Clear(); me.input.fire = true; Run(room, 2); Assert.AreEqual(1, room.events.Count(e => e.t == "shot"), id + ": одно нажатие, один выстрел"); me.input.fire = false; Run(room, 0.2); me.input.fire = true; Run(room, 0.3); Assert.AreEqual(2, room.events.Count(e => e.t == "shot"), id); }
             Assert.Greater(Data.items["sv98_2"].recoil, Data.items["ak74_2"].recoil); Assert.Greater(Data.items["ak74_2"].recoil, Data.items["ak74_5"].recoil);
         }
-        [Test] public void F09_Спринт_опускает_оружие_рывок_спасает_от_удара()
+        [Test] public void F09_Спринт_опускает_оружие()
         {
             var (room, me) = Field(null, "ak74_2"); me.input = new PlayerInput { my = 1, sprint = true }; Run(room, 0.7); Assert.IsTrue(me.sprint); Assert.Greater(me.speed, 6); room.events.Clear(); me.input.fire = true; Run(room, 0.1); Assert.IsFalse(room.events.Any(e => e.t == "shot"), "сначала оружие поднимается"); Run(room, 0.3); Assert.IsTrue(room.events.Any(e => e.t == "shot"));
             me.input = new PlayerInput { my = -1, sprint = true }; Run(room, 0.4); Assert.IsFalse(me.sprint, "назад не бегают"); me.input = new PlayerInput { my = 1, sprint = true, crouch = true }; Run(room, 0.5); Assert.IsFalse(me.sprint); Assert.Less(me.speed, 2.4, "вприсядку медленно");
-            me.input = new PlayerInput { mx = 1 }; double y = me.y; room.StartRoll(me); Assert.IsNotNull(me.roll); room.Damage(me, 30, new Hurt { kind = "melee", src = Foe(room, 50, 50) }); Assert.AreEqual(100, me.hp, "удар прошёл мимо"); room.Damage(me, 10, new Hurt { kind = "bullet", src = room.npcs[0] }); Assert.Less(me.hp, 100, "пуля попадает"); Run(room, 0.4); Assert.IsNull(me.roll); Assert.Greater(me.y - y, 2, "рывок вправо");
+
+        }
+        [Test] public void F18_Игроки_не_проходят_друг_сквозь_друга()
+        {
+            var (room, a) = Field(); var b = room.AddPlayer("b", Profile.Create()); SimTests.Place(room, a, 20, 30); SimTests.Place(room, b, 23, 30); a.input = new PlayerInput { my = 1, sprint = true }; double near = 9; for (int i = 0; i < 90; i++) { room.Step(1 / 60.0); near = Math.Min(near, U.Dist(a, b)); } Assert.Greater(near, Room.SIDE - 1e-6); Assert.AreEqual(23, b.x, 1e-9); Assert.Less(a.x, 23); Assert.Less(a.speed, 1, "упёрся и не бежит на месте");
+            // Чуть в стороне обходит плечом
+            SimTests.Place(room, a, 20, 30.35); for (int i = 0; i < 90; i++) { room.Step(1 / 60.0); near = Math.Min(near, U.Dist(a, b)); } Assert.Greater(near, Room.SIDE - 1e-6); Assert.Greater(a.x, 24);
+            // Оказались в одной точке: расходятся не рывком
+            a.input = new PlayerInput(); SimTests.Place(room, a, 23, 30); room.Step(1 / 60.0); Assert.Less(U.Dist(a, b), 0.15); Run(room, 1); Assert.Greater(U.Dist(a, b), Room.SIDE - 1e-6);
+            // Мёртвый не мешает, выше головы тоже
+            b.dead = true; SimTests.Place(room, a, 21, 30); a.input = new PlayerInput { my = 1 }; near = 9; for (int i = 0; i < 60; i++) { room.Step(1 / 60.0); near = Math.Min(near, U.Dist(a, b)); } Assert.Less(near, 0.1);
         }
         [Test] public void F10_Наклон_выносит_голову_но_не_сквозь_стену()
         {

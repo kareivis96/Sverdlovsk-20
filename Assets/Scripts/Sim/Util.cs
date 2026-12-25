@@ -42,8 +42,13 @@ namespace S20.Sim
 
         static int uidCounter = 1;
         static readonly Random uidRnd = new Random();
-        public static string Uid() => (uidCounter++).ToString("x") + uidRnd.Next(1000000000).ToString("x");
-        public static double Now() => (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+        [ThreadStatic] static string stamp; [ThreadStatic] static int stamped;
+        /// <summary>Номера предметов на время одной команды. Клиент и общий сервер выполняют её порознь, а новые предметы должны получить у обоих одинаковые номера. null возвращает обычную нумерацию.</summary>
+        internal static void Stamp(string s) { stamp = s; stamped = 0; }
+        public static string Uid() { if (stamp != null) return stamp + (++stamped).ToString("x"); int r; lock (uidRnd) r = uidRnd.Next(1000000000); return System.Threading.Interlocked.Increment(ref uidCounter).ToString("x") + r.ToString("x"); }
+        /// <summary>На сколько часы сервера впереди часов этой машины, миллисекунды.</summary>
+        public static double skew;
+        public static double Now() => (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds + skew;
     }
 
     /// <summary>Детерминированный генератор: один seed даёт одну и ту же карту на клиенте и сервере.</summary>

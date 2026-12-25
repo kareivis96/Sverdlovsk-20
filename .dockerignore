@@ -1,0 +1,8 @@
+# Образу сервера нужны только правила игры и сама программа, без Unity
+*
+!Server
+!Assets/Scripts/Sim
+!Assets/Resources/data.json
+**/bin
+**/obj
+**/*.meta
