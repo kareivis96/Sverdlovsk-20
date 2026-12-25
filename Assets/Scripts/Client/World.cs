@@ -11,9 +11,13 @@ namespace S20.Client
     /// <summary>Общие ресурсы сцены: модели, поверхности, материалы. Создаётся один раз.</summary>
     public sealed class Lib
     {
-        public readonly MeshPack props = new MeshPack("Models/props"), actors = new MeshPack("Models/actors"); readonly Dictionary<string, Material> mats = new Dictionary<string, Material>(); readonly J metres; public readonly Texture2D detail;
+        public readonly MeshPack props = new MeshPack("Models/props"), actors = new MeshPack("Models/actors"), guns = new MeshPack("Models/guns"), extra = new MeshPack("Models/extra"); readonly Dictionary<string, Material> mats = new Dictionary<string, Material>(); readonly J metres; public readonly Texture2D detail;
+        readonly Dictionary<string, GunKit> kits = new Dictionary<string, GunKit>();
+        /// <summary>Оружие или нож в сборе. Одинаковые сборки общие.</summary>
+        public GunKit Gun(ItemDef d, string[] mods = null) { string k = mods == null ? d.id : d.id + "|" + string.Join("|", mods); if (!kits.TryGetValue(k, out var g)) kits[k] = g = new GunKit(guns, k, d, mods); return g; }
         public Lib()
         {
+            GunIcons.lib = this;
             metres = J.Parse(Resources.Load<TextAsset>("Surfaces/metres").text); detail = new Texture2D(1024, 1024, TextureFormat.RGBA32, true, true) { wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 8, name = "Детали" };
             var raw = Resources.Load<TextAsset>("Surfaces/detail").bytes; detail.SetPixelData(raw, 0); detail.Apply(true, true); Shader.SetGlobalTexture("_S20Det", detail);
         }
@@ -259,7 +263,7 @@ namespace S20.Client
             if (wild) for (int k = 0; k < 4; k++) for (int j = 0; j < 9; j++) for (int i = -9; i < S / 3.4 + 9; i++) { if (!r.Chance(j < 4 ? .85 : .6)) continue; double a = i * 3.4 + r.Range(-1.3, 1.3), b = -1.5 - j * 4 + r.Range(-1.5, 1.5); if (j > 0 && (a < -3 && k > 1 || a > S + 3 && k > 1)) continue; var (x, y) = k == 0 ? (a, b) : k == 1 ? (a, S - b) : k == 2 ? (b, a) : (S - b, a); list.Add(new Prop { t = r.Chance(.8) ? "spruce" : "pine", x = x, y = y, rot = r.F() * 6, s = r.Range(.85, 1.35), v = r.Int(0, 2) }); }
             foreach (var p in list)
             {
-                if (p.t == "pond") continue; bool sign = p.t == "sign" || p.t == "stele" || p.t == "poster"; string key = sign && p.t != "poster" ? p.t + "|" + p.text : Key(p); bool flat = p.t == "poster"; var m = flat ? null : lib.props.Get(key); if (!m && !flat) continue; bool native = p.t == "po2" || p.t == "picket"; float sx = native && p.len > 0 ? (float)(p.len / (p.t == "po2" ? 3 : 2.5)) : (float)p.s, syz = native ? 1 : (float)p.s;
+                if (p.t == "pond") continue; bool sign = p.t == "sign" || p.t == "stele" || p.t == "poster"; string key = sign && p.t != "poster" ? p.t + "|" + p.text : Key(p); bool flat = p.t == "poster"; var m = flat ? null : (lib.extra.Has(key) ? lib.extra : lib.props).Get(key); if (!m && !flat) continue; bool native = p.t == "po2" || p.t == "picket"; float sx = native && p.len > 0 ? (float)(p.len / (p.t == "po2" ? 3 : 2.5)) : (float)p.s, syz = native ? 1 : (float)p.s;
                 var B = Inside(p.x, p.y); var bb = m ? m.bounds : new Bounds(Vector3.up, Vector3.one); float R = bb.extents.magnitude * syz; var (pos, rot) = Stand(p.t, p.x, p.y, p.rot, bb, syz, B != null); if (B != null) pos.y = (float)Base(B) + (map.land.h != null ? .01f : 0); var scale = new Vector3(sx, syz, syz); bool sh = p.t != "_lit" && p.t != "carpet" && R > .25f; var mat = lib.PropIn(Dim(B)); count++;
                 if (!sign && B == null) { var c = (m, mat, Mathf.FloorToInt((float)p.x / CELL), Mathf.FloorToInt((float)p.y / CELL)); if (!many.TryGetValue(c, out var l)) many[c] = l = new List<(Matrix4x4, float, bool, string)>(); l.Add((Matrix4x4.TRS(pos, rot, scale), R, sh, p.t)); continue; }
                 var g = flat ? new GameObject("Плакат") : Make(p.t, m, mat, stat, sh); var tr = g.transform; if (flat) tr.SetParent(stat, false); tr.SetPositionAndRotation(pos, rot); tr.localScale = scale; g.layer = Layer(R);

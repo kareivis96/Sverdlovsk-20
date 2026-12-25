@@ -321,7 +321,7 @@ namespace S20.Tests
         }
         [Test] public void T18_Бар_проходим_и_все_места_работают()
         {
-            var g = new GameServer(new MemoryStore()); var s = g.Join("a"); var bar = (BarRoom)s.room; var seen = Flood(bar.map, bar.map.start); Assert.AreEqual(10, bar.act.Count);
+            var g = new GameServer(new MemoryStore()); var s = g.Join("a"); var bar = (BarRoom)s.room; var seen = Flood(bar.map, bar.map.start); Assert.AreEqual(11, bar.act.Count);
             foreach (var a in bar.act) { Assert.IsTrue(Reach(bar.map, seen, a.x, a.y), a.label); Place(bar, s.me, a.x, a.y); LookAt(s.me, a.At.x, a.At.y, 1.2); var n = g.Command("a", new Cmd { t = "interact" }).act; Assert.AreSame(a, n?.act, a.label); }
             Assert.AreEqual(3, Data.patrons.Count); Assert.IsFalse(g.Command("a", new Cmd { t = "drop", from = new Loc { c = "equip", slot = "w1" } }).ok);
         }

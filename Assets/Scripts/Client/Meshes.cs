@@ -65,6 +65,20 @@ namespace S20.Client
             if (!(meta["guns"][gun]?["laser"] is J l) || l.arr == null) return; var at = new Vector3((float)l.arr[0].num, (float)l.arr[1].num, -(l.arr.Count > 2 ? (float)l.arr[2].num : 0)); var v = new byte[r.vc * 24]; Array.Copy(data, body + r.vo, v, 0, v.Length);
             for (int i = 0; i < r.vc; i++) if (v[i * 24 + 22] > 0 && (P(r, i) - at).sqrMagnitude < 1.2f) { v[i * 24 + 16] = 58; v[i * 24 + 17] = 16; v[i * 24 + 18] = 13; v[i * 24 + 22] = 0; } m.SetVertexBufferData(v, 0, 0, v.Length, 0, MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds);
         }
+        /// <summary>Складывает несколько моделей в одну сетку. Сдвиг в координатах модели.</summary>
+        public Mesh Join(string name, List<(string k, Vector2 at)> parts)
+        {
+            if (parts.Count == 1 && parts[0].at == default) return Get(parts[0].k); if (cache.TryGetValue(name, out var m)) return m; int vc = 0, ic = 0; foreach (var (k, _) in parts) { vc += recs[k].vc; ic += recs[k].ic; }
+            var v = new byte[vc * 24]; var ix = new int[ic]; int v0 = 0, i0 = 0; Bounds b = default; const MeshUpdateFlags F = MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds;
+            foreach (var (k, at) in parts)
+            {
+                var r = recs[k]; Array.Copy(data, body + r.vo, v, v0 * 24, r.vc * 24); for (int i = 0; i < r.vc; i++) { var p = P(r, i) + (Vector3)at; int o = (v0 + i) * 24; if (at != default) { BitConverter.TryWriteBytes(new Span<byte>(v, o, 4), p.x); BitConverter.TryWriteBytes(new Span<byte>(v, o + 4, 4), p.y); } if (v0 + i == 0) b = new Bounds(p, Vector3.zero); else b.Encapsulate(p); }
+                for (int i = 0; i < r.ic; i++) ix[i0 + i] = v0 + (r.ib == 2 ? BitConverter.ToUInt16(data, body + r.io + i * 2) : (int)BitConverter.ToUInt32(data, body + r.io + i * 4)); v0 += r.vc; i0 += r.ic;
+            }
+            m = new Mesh { name = name }; m.SetVertexBufferParams(vc, LAYOUT); m.SetVertexBufferData(v, 0, 0, v.Length, 0, F); m.SetIndexBufferParams(ic, IndexFormat.UInt32); m.SetIndexBufferData(ix, 0, 0, ic, F); m.SetSubMesh(0, new SubMeshDescriptor(0, ic), F); b.Expand(.1f); m.bounds = b; m.UploadMeshData(true); return cache[name] = m;
+        }
+        /// <summary>Границы моделей после поворота m.</summary>
+        public Bounds Span(List<(string k, Vector2 at)> parts, Matrix4x4 m) { Bounds b = default; bool any = false; foreach (var (k, at) in parts) { var r = recs[k]; for (int i = 0; i < r.vc; i++) { var p = m.MultiplyPoint3x4(P(r, i) + (Vector3)at); if (any) b.Encapsulate(p); else { b = new Bounds(p, Vector3.zero); any = true; } } } return b; }
         Vector3 P(Rec r, int i) { int o = body + r.vo + i * 24; return new Vector3(BitConverter.ToSingle(data, o), BitConverter.ToSingle(data, o + 4), BitConverter.ToSingle(data, o + 8)); }
     }
 

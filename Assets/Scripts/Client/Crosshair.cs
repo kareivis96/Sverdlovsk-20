@@ -48,7 +48,7 @@ namespace S20.Client
         public Reticle() { pickingMode = PickingMode.Ignore; style.position = Position.Absolute; style.left = style.right = style.top = style.bottom = 0; generateVisualContent += c => { if (kind > 0) Paint(c.painter2D, contentRect.size); }; }
         public void Set(Hands h)
         {
-            int k = h?.def == null || h.ads < .7f || !h.sight.dot ? 0 : h.def.tier == 3 || h.def.cls == "pistol" ? 1 : 2; float a = k == 0 ? 0 : Mathf.Clamp01((h.ads - .7f) * 4); if (k == kind && Mathf.Abs(a - alpha) < .02f) return; kind = k; alpha = a; MarkDirtyRepaint();
+            int k = h?.def == null || h.ads < .7f || !h.sight.dot ? 0 : h.sight.ring ? 2 : 1; float a = k == 0 ? 0 : Mathf.Clamp01((h.ads - .7f) * 4); if (k == kind && Mathf.Abs(a - alpha) < .02f) return; kind = k; alpha = a; MarkDirtyRepaint();
         }
         void Paint(Painter2D p, Vector2 s)
         {

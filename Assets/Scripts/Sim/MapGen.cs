@@ -506,12 +506,12 @@ namespace S20.Sim
             // Завхоз
             B.Put(F, "counter", 10.8, 3.8, Q); B.Put(F, "counter", 10.8, 6.8, Q); B.Put(F, "shelfgear", 14.5, 3.2, Q); B.Put(F, "shelfgear", 14.5, 6.4, Q); B.Put(F, "mannequin", 13.6, 9, -2.2, new Prop { outfit = "science", tier = 1 }); B.Put(F, "mannequin", 9.6, 9.2, -1.8, new Prop { outfit = "combat", tier = 2 });
             // Верстак, схрон, радиоточка, выход
-            B.Put(F, "workbench", -12, 9.2, Math.PI); B.Put(F, "toolwall", -12, 9.8, Math.PI, new Prop { ghost = true }); B.Put(F, "stash", -14.4, 2.6, -Q); B.Put(F, "radioset", 2, -9.2); B.Put(F, "hermo", 2.2, 9.75, Math.PI);
+            B.Put(F, "workbench", -12, 9.2, Math.PI); B.Put(F, "toolwall", -12, 9.8, Math.PI, new Prop { ghost = true }); B.Put(F, "stash", -14.4, 2.6, -Q); B.Put(F, "wardrobe", -14.44, -1.3, -Q); B.Put(F, "radioset", 2, -9.2); B.Put(F, "hermo", 2.2, 9.75, Math.PI);
             B.Put(F, "bunk", -14, -8.8, 0); B.Put(F, "bunk", -14, -6, 0); B.Put(F, "rug", -11, -7.4, 0);
             foreach (var (x, y) in new[] { (-5.4, 0.4), (-1.0, 2.6), (3.6, -0.6), (-6.4, 5.6) }) { B.Put(F, "bartable", x, y); for (int i = 0; i < 3; i++) { double a = i * 2.1 + x; B.Put(F, "stool", x + Math.Cos(a) * 0.95, y + Math.Sin(a) * 0.95, a); } }
             B.Put(F, "sofa", -2.2, 9.2, Math.PI); B.Put(F, "piano", 6.7, 8.4, Q); foreach (var (x, y) in new[] { (1.2, -3.6), (1.2, 4.4), (-9.0, 2.8) }) B.Put(F, "column", x, y, 0, V(9));
             B.Put(F, "garland", -3, -2.4, 0); foreach (var (x, y, a, v) in new[] { (-10.5, -9.78, 0.0, 0), (4, -9.78, 0, 1), (-14.78, 6.8, -Q, 2), (14.78, -3, Q, 3), (-6, 9.78, Math.PI, 1) }) B.Put(F, "poster", x, y, a, V(v));
-            foreach (var (x, y, c, i) in new[] { (-4.0, -6.6, 0xffb060, 1.3), (7.6, -7.2, 0xffe2b0, 1.3), (12.6, 5, 0xffe2b0, 1.2), (-12, 7.8, 0xfff0d0, 1.3), (-1, 1.4, 0xffa050, 1.4), (2.2, 8, 0xff5030, 0.9), (-12.6, -7, 0xffb878, 0.8) }) B.Light(F, x, y, c, 2.7, i, 12);
+            foreach (var (x, y, c, i) in new[] { (-4.0, -6.6, 0xffb060, 1.3), (7.6, -7.2, 0xffe2b0, 1.3), (12.6, 5, 0xffe2b0, 1.2), (-12, 7.8, 0xfff0d0, 1.3), (-1, 1.4, 0xffa050, 1.4), (2.2, 8, 0xff5030, 0.9), (-12.6, -7, 0xffb878, 0.8), (-12.1, -1.2, 0xffe2b0, 1.1) }) B.Light(F, x, y, c, 2.7, i, 12);
             B.End(); B.space.BuildNav();
             Act A(string kind, double x, double y, string label, string id = null, int i = 0, Folk npc = null, (double x, double y)? look = null) { var p = F.At(x, y); return new Act { kind = kind, x = p.x, y = p.y, label = label, id = id, i = i, npc = npc, look = look is { } q ? F.At(q.x, q.y) : null }; }
             Folk N(string outfit, double x, double y, double face, bool sit = false) { var p = F.At(x, y); return new Folk { outfit = outfit, x = p.x, y = p.y, face = face, sit = sit }; }
@@ -519,7 +519,7 @@ namespace S20.Sim
             map.act = new List<Act>
             {
                 A("trader", -4, -4.6, "Люба: расходники", "luba", 0, N("luba", -4, -7, Q)), A("trader", 7.7, -4.8, "Рая: оружие", "raya", 0, N("raya", 7.7, -7.2, Q)), A("trader", 9.8, 5.2, "Завхоз: снаряжение", "zavhoz", 0, N("zavhoz", 12.3, 5.3, Math.PI)),
-                A("bench", -12, 7.8, "Верстак", look: (-12, 9.2)), A("stash", -13.2, 2.6, "Схрон", look: (-14.4, 2.6)), A("radio", 2, -7.8, "Радиоточка: наряды", look: (2, -9.2)), A("exit", 2.2, 8.4, "Гермодверь: в рейд", look: (2.2, 9.75)),
+                A("bench", -12, 7.8, "Верстак", look: (-12, 9.2)), A("stash", -13.2, 2.6, "Схрон", look: (-14.4, 2.6)), A("wardrobe", -13.2, -1.3, "Гардероб: комплекты", look: (-14.4, -1.3)), A("radio", 2, -7.8, "Радиоточка: наряды", look: (2, -9.2)), A("exit", 2.2, 8.4, "Гермодверь: в рейд", look: (2.2, 9.75)),
                 A("patron", -6.4, 0.7, "Поговорить", null, 0, N("patron1", -6.4, 0.7, 0, true)), A("patron", -0.4, 3.4, "Поговорить", null, 1, N("patron2", -0.3, 3.5, -2.2, true)), A("patron", 4.5, -0.9, "Поговорить", null, 2, N("patron3", 4.5, -0.9, 2.8, true)),
             };
             return map;

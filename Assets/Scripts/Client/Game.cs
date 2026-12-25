@@ -152,7 +152,7 @@ namespace S20.Client
         public Res Do(Cmd c, bool quiet = false)
         {
             var r = net != null ? net.Do(c) : server.Command(ME, c);
-            if (r.ok) { if (c.t == "move" || c.t == "drop" || c.t == "bind" || c.t == "split" || c.t == "unload") sfx.Ui("move"); } else if (!quiet && r.msg != null) Say(r.msg);
+            if (r.ok) { if (c.t == "move" || c.t == "drop" || c.t == "bind" || c.t == "split" || c.t == "unload" || c.t == "mod" || c.t == "unmod") sfx.Ui("move"); } else if (!quiet && r.msg != null) Say(r.msg);
             Warn(); if (screens.IsOpen) screens.Draw(); return r;
         }
         /// <summary>Команда, исход которой решает сервер: крафт, запись в рейд. В одиночной игре ответ приходит сразу, в общей через время пути.</summary>
@@ -190,7 +190,7 @@ namespace S20.Client
             bool calm = still && settle <= 0; settle -= dt; view.Render(calm ? .0001f : dt, me, i.yaw, i.pitch, still || Frozen ? 1 : acc / GameServer.TICK); sfx.Update(dt, me, yaw + headY, Room, still, view.playerStep >= 0);
             hud.Frame(me, yaw, view, calm ? 0 : dt); hud.Net(net, Room, dt); hud.Dev(me, Room, net, yaw); hud.Toasts(dt); screens.MapTick();
             // Окна следят за тем, что меняется без участия игрока
-            if (++tick % 12 == 0) { Warn(); var s = screens.name == "inv" ? $"{me.open?.id}|{me.open?.stamp}|{me.use?.id}|{Math.Round((me.st?.weight ?? 0) * 10)}|{string.Join(",", me.p.equip.Values.Select(q => q?.uid))}" : screens.name == "craft" ? "e" + Math.Floor(me.p.EnergyNow(U.Now())) : screens.name == "dev" ? $"{me.cheat}|{me.p.money}|{Raid?.calm}|{Raid?.exitsOpen}|{Raid?.map.weather}|{Raid?.probe?.id}" : ""; if (net != null && ui) s += $"|{net.world.version}|{(screens.name == "exit" ? net.queue.at : 0)}"; if (s != stamp) { stamp = s; if (s != "") screens.Draw(); } }
+            if (++tick % 12 == 0) { Warn(); var s = screens.name == "inv" || screens.name == "gun" ? $"{me.open?.id}|{me.open?.stamp}|{me.use?.id}|{Math.Round((me.st?.weight ?? 0) * 10)}|{string.Join(",", me.p.equip.Values.Select(q => q?.uid))}" : screens.name == "craft" ? "e" + Math.Floor(me.p.EnergyNow(U.Now())) : screens.name == "dev" ? $"{me.cheat}|{me.p.money}|{Raid?.calm}|{Raid?.exitsOpen}|{Raid?.map.weather}|{Raid?.probe?.id}" : ""; if (net != null && ui) s += $"|{net.world.version}|{(screens.name == "exit" ? net.queue.at : 0)}"; if (s != stamp) { stamp = s; if (s != "") screens.Draw(); } }
             In.EndFrame();
         }
         void Mouse()

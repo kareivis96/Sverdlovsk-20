@@ -1,6 +1,6 @@
 // Проверочный прогон без человека: Sverdlovsk-20.exe -bot <сценарий> -out <папка> [-seed N] [-weather night]
 // Ведёт игрока теми же командами, что и клавиатура, сохраняет снимки экрана и журнал.
-// Сценарии: look (области), zoo (враги, аномалии, артефакты), play, ui, exit, menu, keys, bar (окна бара), deal (торговля, верстак, наряды), settings, save, optic, melee (удары ножом и перелезание), blink (мерцание прицелов, seed 1..6 выбирает стволы), sound (громкость звуков).
+// Сценарии: look (области), zoo (враги, аномалии, артефакты), play, ui, exit, menu, keys, bar (окна бара), deal (торговля, верстак, наряды), kit (обвесы и гардероб), settings, save, optic, melee (удары ножом и перелезание), blink (мерцание прицелов, seed 1..6 выбирает стволы), sound (громкость звуков).
 // net: общий сервер. Ключи -connect адрес, -nick ник, -squad отряд, -play секунд в рейде; seed выбирает, чем всё кончится: 1 бросить рейд, 2 отключиться и вернуться через меню, 3 обрыв связи, 4 умереть, 5 ходить за товарищем и снимать его.
 // Прерванный рейд проверяют три запуска подряд: cut обрывает игру посреди рейда, back возвращается и закрывает игру, drop возвращается и отказывается.
 using System;
@@ -16,7 +16,7 @@ namespace S20.Client
     public sealed class Bot
     {
         readonly Game g; readonly string outDir, mode; readonly List<(double t, Action a)> plan = new List<(double, Action)>();
-        double t, turn, tilt; int shot, fpsN, errors; float fpsT, worst; double worstAt; bool started; public int? seed; public string weather; int fpsCap; public bool freeze; bool god; public bool human => mode == "keys" || mode == "dev" || mode == "settings" || mode == "net" && seed == 6; public bool wantsMenu => mode == "menu" || mode == "settings" || mode == "back" || mode == "drop" || mode == "net"; public bool wantsBar => mode == "bar" || mode == "deal" || mode == "save";
+        double t, turn, tilt; int shot, fpsN, errors; float fpsT, worst; double worstAt; bool started; public int? seed; public string weather; int fpsCap; public bool freeze; bool god; public bool human => mode == "keys" || mode == "dev" || mode == "settings" || mode == "net" && seed == 6; public bool wantsMenu => mode == "menu" || mode == "settings" || mode == "back" || mode == "drop" || mode == "net"; public bool wantsBar => mode == "bar" || mode == "deal" || mode == "kit" || mode == "save";
         Player Me => g.Me; RaidRoom Room => g.Raid; PlayerInput I => g.Me.input; public IStore Store() => mode == "cut" || mode == "back" || mode == "drop" ? CutStore() : mode == "save" ? (IStore)new FileStore(Path.Combine(outDir, "save")) : new MemoryStore();
         string CutDir => Path.Combine(outDir, "..", "cut-save"); IStore CutStore() { if (mode == "cut" && Directory.Exists(CutDir)) Directory.Delete(CutDir, true); return new FileStore(CutDir); }
         /// <summary>Возвращает частоту кадров прогона после смены настроек.</summary>
@@ -44,7 +44,7 @@ namespace S20.Client
         void Look(double x, double y, double h) { double z = g.Room.Ground(x, y) + h - Me.z - S20.Sim.Room.EYE; turn = g.yaw = Math.Atan2(y - Me.y, x - Me.x); tilt = g.pitch = Math.Atan2(z, Math.Max(.3, U.Dist(x, y, Me.x, Me.y))); }
         void Stop() { I.mx = I.my = I.lean = 0; I.sprint = I.fire = I.aim = I.jump = I.crouch = false; }
 
-        void Script() { if (mode == "net") At(1.2, () => g.StartCoroutine(Net())); else if (mode == "cut") Cut(); else if (mode == "back") Return(); else if (mode == "drop") Refuse(); else if (mode == "zoo") Zoo(); else if (mode == "bar") Bar(); else if (mode == "deal") Deal(); else if (mode == "settings") Options(); else if (mode == "save") Save(); else if (mode == "optic") Optic(); else if (mode == "melee") Melee(); else if (mode == "blink") Blink(); else if (mode == "guns") Guns(); else if (mode == "perf") Perf(); else if (mode == "hills") Hills(); else if (mode == "sound") Sounds(); else if (mode == "look") Look(); else if (mode == "ui") Windows(); else if (mode == "exit") Exit(); else if (mode == "menu") Menus(); else if (mode == "dev") Develop(); else if (human) Keyboard(); }
+        void Script() { if (mode == "net") At(1.2, () => g.StartCoroutine(Net())); else if (mode == "cut") Cut(); else if (mode == "back") Return(); else if (mode == "drop") Refuse(); else if (mode == "zoo") Zoo(); else if (mode == "bar") Bar(); else if (mode == "deal") Deal(); else if (mode == "kit") Kit(); else if (mode == "settings") Options(); else if (mode == "save") Save(); else if (mode == "optic") Optic(); else if (mode == "melee") Melee(); else if (mode == "blink") Blink(); else if (mode == "guns") Guns(); else if (mode == "perf") Perf(); else if (mode == "hills") Hills(); else if (mode == "sound") Sounds(); else if (mode == "look") Look(); else if (mode == "ui") Windows(); else if (mode == "exit") Exit(); else if (mode == "menu") Menus(); else if (mode == "dev") Develop(); else if (human) Keyboard(); }
 
         /* ---------- Меню разработчика ---------- */
         void Develop()
@@ -89,18 +89,20 @@ namespace S20.Client
         /* ---------- Оптика снайперской винтовки ---------- */
         void Optic()
         {
-            god = true; float h = 0; At(.6, () => { Room.npcs.Clear(); var a = Room.map.areas.Find(q => q.key == "industrial"); var o = Room.map.roads.SelectMany(r => r.pts).Where(q => U.Dist(q, a) > a.r * .9).OrderBy(q => U.Dist(q, a)).First(); Teleport(o.x, o.y, Math.Atan2(a.y - o.y, a.x - o.x), .03); }); At(2, () => { h = g.view.fov; Shot("eyes"); Me.p.equip["w2"] = new Item("sv98_3"); Me.p.equip["w2"].mag = 5; Me.p.equip["w2"].magId = "ammo762_3"; g.Act("slot", "w2"); });
+            god = true; float h = 0; At(.6, () => { Room.npcs.Clear(); var a = Room.map.areas.Find(q => q.key == "industrial"); var o = Room.map.roads.SelectMany(r => r.pts).Where(q => U.Dist(q, a) > a.r * .9).OrderBy(q => U.Dist(q, a)).First(); Teleport(o.x, o.y, Math.Atan2(a.y - o.y, a.x - o.x), .03); }); At(2, () => { h = g.view.fov; Shot("eyes"); Me.p.equip["w2"] = Rigged("sv98_3", "optic_4"); g.Act("slot", "w2"); });
             At(3, () => { Shot("sniper"); I.aim = true; }); At(4, () => { Check($"оптика СВ-98 приближает в линзе: угол {g.view.scope.fieldOfView:0.0}, вокруг {g.view.fov:0.0}, линза {g.view.hands.size:0.00} высоты экрана, от середины {g.view.hands.at.magnitude:0.000}", g.view.scope.enabled && g.view.scope.fieldOfView < h / 5 && g.view.fov > h * .8f && Math.Abs(g.view.hands.size - .66f) < .05f && g.view.hands.at.magnitude < .02f); Shot("scope"); I.fire = true; }); At(4.05, () => Shot("scope-shot")); At(4.4, () => { Stop(); g.Act("slot", "w1"); }); At(5.4, () => Check($"с автоматом угол прежний: {g.view.fov:0.0}, вторая камера выключена", Math.Abs(g.view.fov - h) < .5 && !g.view.scope.enabled));
             // Все прицелы по очереди, враг в линзе: полоска здоровья должна стоять там, где его показывает линза
             Npc foe = null; double at = 5.6; float Ms(ref int n0, ref float t0) { float v = (Time.realtimeSinceStartup - t0) * 1000 / Math.Max(1, Time.frameCount - n0); return v; } int f0 = 0; float s0 = 0, open = 0;
             At(at, () => { foe = Ai.Make(Room, new Spawn { type = "scrapper", x = Me.x + Math.Cos(g.yaw) * 45, y = Me.y + Math.Sin(g.yaw) * 45, roam = 1 }); foe.yaw = foe.face = foe.pface = g.yaw + Math.PI; foe.cloak = 1; Room.Drop(foe); Room.npcs.Add(foe); foe.hp *= .5; f0 = Time.frameCount; s0 = Time.realtimeSinceStartup; }); At(at + .7, () => open = Ms(ref f0, ref s0)); at += .8;
-            foreach (var id in new[] { "ak74_5", "m4_5", "sv98_2", "sv98_5" })
+            foreach (var (id, glass) in new[] { ("ak74_5", "optic_2"), ("m4_4", "optic_3"), ("sv98_2", "optic_4"), ("sv98_5", "optic_5") })
             {
-                var k = id; At(at, () => { I.aim = false; Me.p.equip["w2"] = new Item(k); Me.p.equip["w2"].mag = 5; g.Act("slot", "w2"); Look(foe.x, foe.y, 1.2); }); At(at + .7, () => I.aim = true); At(at + 1.7, () => { foe.hp = foe.d.hp * .6; foe.hurtT = 0; Look(foe.x, foe.y, 1.2); f0 = Time.frameCount; s0 = Time.realtimeSinceStartup; });
+                string k = id, o = glass; At(at, () => { I.aim = false; Me.p.equip["w2"] = Rigged(k, o); g.Act("slot", "w2"); Look(foe.x, foe.y, 1.2); }); At(at + .7, () => I.aim = true); At(at + 1.7, () => { foe.hp = foe.d.hp * .6; foe.hurtT = 0; Look(foe.x, foe.y, 1.2); f0 = Time.frameCount; s0 = Time.realtimeSinceStartup; });
                 At(at + 2.26, () => Look(foe.x, foe.y, 1.2)); At(at + 2.3, () => { float ms = Ms(ref f0, ref s0); var q = g.view.Project(foe.x, foe.y, foe.z + 1.2); float dx = (q.x - .5f) * g.view.cam.aspect, dy = q.y - .5f; Check($"{k}: линза {g.view.hands.size:0.00}, враг в ней от середины на {Math.Sqrt(dx * dx + dy * dy):0.000}, кадр {ms:0.0} мс против {open:0.0} мс без прицела", g.view.scope.enabled && Math.Abs(g.view.hands.size - .66f) < .05f && Math.Sqrt(dx * dx + dy * dy) < .05); Shot("lens-" + k); }); at += 2.4;
             }
             At(at, () => { I.mx = 1; turn += .12; }); At(at + .12, () => Shot("lens-turn")); At(at + .3, () => { Stop(); }); At(at + .42, () => Shot("lens-lower")); At(at + 1, End);
         }
+        /// <summary>Заряженное оружие с обвесами.</summary>
+        static Item Rigged(string id, params string[] mods) { var it = new Item(id); foreach (var m in mods) it.mods = Mods.With(it.mods, Mods.Slot(Data.items[m].slot), m); it.mag = it.gun.mag; it.magId = "ammo" + it.d.cal + "_1"; return it; }
         /* ---------- Мерцание прицелов: подряд идущие кадры сравниваются попиксельно ---------- */
         void Blink()
         {
@@ -108,12 +110,12 @@ namespace S20.Client
         }
         void Sights()
         {
-            double at = 1; foreach (var id in Data.itemList.Where(q => q.cat == "weapon" && Sight.Of(q.@base, q.tier).dot).Select(q => q.id).Where((q, i) => i % 6 == seed % 6))
+            double at = 1; foreach (var s0 in new[] { "dot_2", "dot_4", "holo_2", "holo_5" })
             {
-                var w = Data.items[id]; At(at, () => { var it = Me.p.equip["w1"] = new Item(w.id); it.mag = w.mag; it.magId = "ammo" + w.cal + "_1"; Me.active = "w1"; Me.cd = 0; Stop(); });
+                string b = new[] { "ak74", "m4", "vityaz", "mp5", "saiga", "glock" }[(seed ?? 0) % 6], sight = s0; var w = Data.items[b + "_" + (2 + at % 4 - at % 1)]; At(at, () => { Me.p.equip["w1"] = Rigged(w.id, sight); Me.active = "w1"; Me.cd = 0; Stop(); });
                 foreach (var (name, aim, my, spin) in new[] { ("hip", false, 0, 0f), ("hipwalk", false, 1, 0f), ("ads", true, 0, 0f), ("adswalk", true, 1, 0f), ("adsturn", true, 0, .5f) })
                 {
-                    double s = at + .5; at += 1; At(s, () => { I.aim = aim; I.my = my; yawV = spin; }); At(s + .45, () => g.StartCoroutine(Film(w.id + "-" + name, 14)));
+                    double s = at + .5; at += 1; At(s, () => { I.aim = aim; I.my = my; yawV = spin; }); At(s + .45, () => g.StartCoroutine(Film(w.id + "-" + sight + "-" + name, 14)));
                 }
                 at += .6;
             }
@@ -151,10 +153,21 @@ namespace S20.Client
         {
             god = true; double at = 1; At(.4, () => { Room.npcs.Clear(); var a = Room.map.areas.Find(q => q.key == "industrial"); var o = Room.map.roads.SelectMany(r => r.pts).Where(q => U.Dist(q, a) > a.r * .9).OrderBy(q => U.Dist(q, a)).First(); Teleport(o.x, o.y, Math.Atan2(a.y - o.y, a.x - o.x), .02); g.set.laser = false; Armoury(); });
         }
-        /// <summary>seed выбирает, какие стволы смотреть: 1 новичок и опытный, 2 остальные, 3 всё, кроме стволов.</summary>
+        /// <summary>seed выбирает, что смотреть: 1 новичок и опытный, 2 остальные, 3 всё, кроме стволов, 4 и 5 стволы с обвесами.</summary>
+        void Rigs()
+        {
+            double at = 1; int i = 0; foreach (var b in new[] { "ak74", "m4", "sv98", "vityaz", "mp5", "saiga", "glock" }) for (int t = 2; t < 6; t++)
+            {
+                var d = Data.items[b + "_" + t]; string c = d.cls; bool far = c == "assault" || c == "sniper", odd = i++ % 2 == 1; if ((seed == 4) != (b == "ak74" || b == "m4" || b == "sv98")) continue;
+                var set = new List<string> { (odd ? "comp_" : "supp_") + c + "_" + t, (odd ? "xmag_" : "emag_") + c + "_" + t, (far && t != 3 ? "optic_" : odd ? "holo_" : "dot_") + t }; if (Mods.Has(d, "grip")) set.Add((odd ? "rk_" : "angled_") + t); string n = $"{b}{t}";
+                At(at, () => { var it = Me.p.equip["w1"] = Rigged(d.id, set.ToArray()); Me.active = "w1"; Me.cd = 0; }); At(at + .7, () => { Shot(n + "-hip"); I.aim = true; }); At(at + 1.3, () => { Shot(n + "-ads"); I.fire = true; }); At(at + 1.36, () => Shot(n + "-fire")); At(at + 1.42, () => I.fire = I.aim = false);
+                At(at + 1.7, () => { var it = Me.p.equip["w1"]; it.mag = 1; Inv.Give(Me.p.Bags(), it.magId, 60); Me.cd = 0; g.Act("reload"); }); double rel = d.reload; At(at + 1.7 + rel * .4, () => Shot(n + "-mag")); at += 1.9 + rel * .45;
+            }
+            At(at, End);
+        }
         void Armoury()
         {
-            double at = 1; if (seed < 3) foreach (var d in Data.itemList.Where(q => (q.cat == "weapon" || q.cat == "knife") && (seed == 1 ? q.tier <= 2 : q.tier > 2 && q.cat != "knife")))
+            double at = 1; if (seed > 3) { Rigs(); return; } if (seed < 3) foreach (var d in Data.itemList.Where(q => (q.cat == "weapon" || q.cat == "knife") && (seed == 1 ? q.tier <= 2 : q.tier > 2 && q.cat != "knife")))
             {
                 var w = d; bool kn = w.cat == "knife"; At(at, () => { string s = kn ? "knife" : "w1"; Me.p.equip["armor"] = new Item((w.tier % 2 == 0 ? "science_" : "combat_") + w.tier); var it = Me.p.equip[s] = new Item(w.id); if (!kn) { it.mag = w.mag; it.magId = "ammo" + w.cal + "_1"; } Me.active = s; Me.cd = 0; });
                 At(at + .6, () => { Shot(w.id + "-hip"); if (kn) I.fire = true; else I.aim = true; }); if (kn) { At(at + .87, () => { Shot(w.id + "-cut"); I.fire = false; }); at += 1.2; continue; }
@@ -312,7 +325,7 @@ namespace S20.Client
         void Bar()
         {
             At(10.5, () => Ear.Zero()); At(11.05, () => { var (top, mean, peak) = Ear.Read(); Log($"у приёмника: громче всего {top:0.0}, в среднем {mean:0.0}, пик {peak:0.00}"); }); double at = 1.5; At(at, () => Shot("start")); void Visit(string kind, string id, int i, string win) { At(at + .2, () => Stand(Place(kind, id, i))); string n = kind + id + (i > 0 ? i + "" : ""); At(at + 1.1, () => Shot(n)); At(at + 1.2, g.Interact); At(at + 1.6, () => { Check($"{n}: окно {g.screens.name}", g.screens.name == win); Shot(n + "-win"); }); At(at + 1.7, g.CloseUi); at += 1.7; }
-            Visit("trader", "luba", 0, "trade"); Visit("trader", "raya", 0, "trade"); Visit("trader", "zavhoz", 0, "trade"); Visit("bench", null, 0, "craft"); Visit("stash", null, 0, "inv"); Visit("radio", null, 0, "radio"); Visit("exit", null, 0, "exit"); for (int i = 0; i < 3; i++) Visit("patron", null, i, "patron");
+            Visit("trader", "luba", 0, "trade"); Visit("trader", "raya", 0, "trade"); Visit("trader", "zavhoz", 0, "trade"); Visit("bench", null, 0, "craft"); Visit("stash", null, 0, "inv"); Visit("wardrobe", null, 0, "wardrobe"); Visit("radio", null, 0, "radio"); Visit("exit", null, 0, "exit"); for (int i = 0; i < 3; i++) Visit("patron", null, i, "patron");
             foreach (var n in new[] { "skills", "journal", "pause" }) { var k = n; At(at + .1, () => g.OpenUi(k)); At(at + .5, () => Shot(k)); At(at + .6, g.CloseUi); at += .6; } At(at + .3, End);
         }
         /* ---------- Сделка, верстак, наряд настоящими щелчками ---------- */
@@ -320,6 +333,30 @@ namespace S20.Client
         /// <summary>Находит щёлкающий элемент по надписи.</summary>
         Vector2 Row(string s) { var e = Root.Q(className: "menu")?.Query<Label>().ToList().Find(q => q.text.StartsWith(s)); return e != null ? e.worldBound.center : Vector2.zero; }
         Vector2 Text(string s) { var l = Root.Query<Label>().ToList().Find(q => q.text.StartsWith(s)); for (VisualElement e = l; e != null; e = e.parent) if (e.ClassListContains("btn") || e.ClassListContains("tap")) return e.worldBound.center; return Vector2.zero; }
+        /* ---------- Обвесы и гардероб настоящими щелчками ---------- */
+        Vector2 Btn(string row, string text) { foreach (var e in Root.Query<VisualElement>(className: "tap").ToList().Concat(Root.Query<VisualElement>(className: "fit").ToList())) if (e.Query<Label>().ToList().Any(l => l.text.StartsWith(row))) { var b = e.Query<VisualElement>(className: "btn").ToList().Find(q => q.Q<Label>().text.StartsWith(text)); if (b != null) return b.worldBound.center; } return Vector2.zero; }
+        void Kit()
+        {
+            Profile p = null; double at = .5; void Do(double dt, Action a) { At(at, a); at += dt; } Item W() => p.equip["w1"]; string M(int k) => W()?.mods?[k]; double money = 0; Vector2 q = Vector2.zero; string was = null; int cells = 0;
+            Do(.3, () => { p = Me.p; p.money = 90000; var w = p.equip["w1"] = new Item("ak74_3"); w.mag = 30; w.magId = "ammo545_2"; foreach (var id in new[] { "supp_assault_3", "comp_assault_4", "rk_4", "angled_2", "xmag_assault_5", "optic_3", "holo_5", "dot_2", "supp_smg_2", "vityaz_4" }) p.stash.Add(new Item(id)); g.OpenUi("inv"); });
+            VisualElement pair = null; Do(.3, () => { pair = new VisualElement(); pair.style.flexDirection = FlexDirection.Row; pair.style.flexWrap = Wrap.Wrap; pair.style.position = Position.Absolute; pair.style.width = 1000; pair.style.backgroundColor = V3.Hex("#33433c"); foreach (var id in new[] { "ak74_2", "m4_3", "mp5_5", "sv98_4", "saiga_2", "vityaz_4" }) foreach (var t in new[] { Ui.Icon(id), GunIcons.Get(Data.items[id], new string[4]) }) { var e = new VisualElement(); e.style.backgroundImage = t; e.style.width = 480; e.style.height = 192; pair.Add(e); } Root.Add(pair); });
+            Do(.3, () => Shot("icons")); Do(.1, () => pair.RemoveFromHierarchy()); Do(.4, () => Shot("inv")); Do(.4, () => Click(Text("обвесы"))); Do(.3, () => { Check("щелчок по «обвесы» открывает окно оружия", g.screens.name == "gun"); Shot("gun-empty"); });
+            Do(.3, () => Click(Btn("Автоматный глушитель", "Поставить"))); Do(.3, () => { Check("глушитель стоит: " + M(0), M(0) == "supp_assault_3"); Click(Text("Рукоятка")); }); Do(.3, () => Click(Btn("Рукоятка РК", "Поставить"))); Do(.3, () => { Check("рукоятка стоит: " + M(1), M(1) == "rk_4"); Click(Text("Магазин")); });
+            Do(.3, () => Click(Btn("Увеличенный", "Поставить"))); Do(.3, () => { Check($"магазин стоит: {M(2)}, вмещает {W().gun.mag}", M(2) == "xmag_assault_5" && W().gun.mag == 60); Click(Text("Прицел")); }); Do(.4, () => { q = Btn("Оптический", "Поставить"); Click(q); }); Do(.4, () => { Check("прицел стоит: " + M(3), M(3) == "optic_3"); Send(EventType.MouseMove, q + new Vector2(-260, 0)); }); Do(.3, () => Shot("gun-full"));
+            Do(.3, () => Click(Btn("Дуло", "Снять"))); Do(.3, () => { Check("глушитель снят и лежит в сумке или схроне", M(0) == null && p.Bags().Append(p.stash).Any(b => b.items.Any(o => o.id == "supp_assault_3"))); Click(Text("К вещам")); });
+            // Перетаскивание обвеса на оружие в слоте и на оружие в схроне
+            Do(.4, () => { q = Of("comp_assault_4"); Send(EventType.MouseDown, q); }); Do(.1, () => Send(EventType.MouseMove, q + new Vector2(12, 5))); Do(.2, () => Send(EventType.MouseMove, Of("ak74_3"))); Do(.1, () => Shot("drag")); Do(.3, () => { Send(EventType.MouseUp, Of("ak74_3")); Check("компенсатор перетащили на автомат: " + M(0), M(0) == "comp_assault_4"); });
+            Do(.2, () => { q = Of("supp_assault_3"); Send(EventType.MouseDown, q); }); Do(.1, () => Send(EventType.MouseMove, q + new Vector2(12, 5))); Do(.2, () => Send(EventType.MouseMove, Of("vityaz_4"))); Do(.3, () => { Send(EventType.MouseUp, Of("vityaz_4")); Check("автоматный глушитель на «Витязь» не встаёт", p.stash.items.Find(o => o.id == "vityaz_4").mods == null); }); Do(.4, () => { q = Of("ak74_3"); Send(EventType.MouseMove, q); }); Do(.2, () => Shot("card")); Do(.3, g.CloseUi); Do(.2, () => Shot("hands"));
+            // Витрина, верстак, доска ремесла
+            Do(.3, () => g.OpenUi("trade", "raya")); Do(.3, () => Click(Text("Обвесы"))); Do(.3, () => Send(EventType.MouseMove, Of("rk_2"))); Do(.3, () => Shot("shop")); Do(.2, g.CloseUi); Do(.3, () => g.OpenUi("craft")); Do(.3, () => Click(Text("Надульники"))); Do(.3, () => Shot("bench-muzzle")); Do(.3, () => Click(Text("Прицелы"))); Do(.3, () => Shot("bench-sight")); Do(.3, () => Click(Text("Рюкзаки"))); Do(.3, () => Shot("bench-pack")); Do(.2, () => g.OpenUi("skills")); Do(.3, () => Shot("skills")); Do(.3, g.CloseUi);
+            // Гардероб: сохранить, раздеться, надеть
+            Do(.8, () => { var a = Place("wardrobe"); Stand(a); int c = g.Room.space.NearestFree(a.x + 2.6, a.y + .4, 6); Put(g.Room.space.CellPt(c)); Look(a.look.x, a.look.y, 1.1); }); Do(.3, () => Shot("far")); Do(.5, () => Stand(Place("wardrobe"))); Do(.1, () => Shot("place")); Do(.4, g.Interact); Do(.3, () => { Check("у гардероба открылось его окно", g.screens.name == "wardrobe"); Shot("wardrobe-empty"); }); Do(.3, () => Click(Text("Сохранить то"))); Do(.3, () => { Check("комплект сохранён: " + p.sets.FirstOrDefault()?.name, p.sets.Count == 1); was = string.Join(" ", Profile.SLOTS.Select(s => Ui.Sig(p.equip[s]))); cells = p.pockets.items.Sum(o => o.n); Shot("wardrobe-saved"); });
+            Do(.3, () => { var w = p.equip["w1"]; foreach (var id in w.mods) if (id != null) p.stash.Add(new Item(id)); foreach (var s in new[] { "w1", "armor", "knife" }) p.equip[s] = null; p.pockets.items.Clear(); p.equip["w2"] = new Item("glock_4"); var a = p.stash; a.items.RemoveAll(o => o.id == "ak74_3"); a.Add(new Item("ak74_3")); money = p.money; g.screens.Draw(); }); Do(.3, () => Shot("wardrobe-plan")); Do(.4, () => Click(Text("Надеть")));
+            Do(.4, () => { string now = string.Join(" ", Profile.SLOTS.Select(s => Ui.Sig(p.equip[s]))); Check($"комплект надет, потрачено {money - p.money:0}: {now}", now == was && p.pockets.items.Sum(o => o.n) == cells && p.stash.items.Any(o => o.id == "glock_4")); Shot("wardrobe-worn"); });
+            // Полный схрон: не надевается, на игроке всё остаётся
+            Do(.3, () => { was = string.Join(" ", Profile.SLOTS.Select(s => Ui.Sig(p.equip[s]))); for (int i = 0; i < 900 && p.stash.Add(new Item("dot_2")); i++) { } p.equip["w2"] = new Item("sv98_2"); was = string.Join(" ", Profile.SLOTS.Select(s => Ui.Sig(p.equip[s]))); g.screens.Draw(); }); Do(.3, () => { Click(Text("Надеть")); Shot("wardrobe-full"); }); Do(.3, () => Check("схрон полон: комплект не надет, вещи на месте", string.Join(" ", Profile.SLOTS.Select(s => Ui.Sig(p.equip[s]))) == was));
+            Do(.3, () => Click(Text("Удалить"))); Do(.3, () => Click(Text("Да"))); Do(.3, () => Check("комплект удалён", p.sets.Count == 0)); Do(.1, End);
+        }
         void Deal()
         {
             Profile p = null; double m0 = 0; int n0 = 0; int Has(string id) => Inv.Count(p.Bags().Append(p.stash).ToList(), o => o.id == id);

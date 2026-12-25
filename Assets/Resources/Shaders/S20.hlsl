@@ -23,7 +23,7 @@ float4 _S20Inf;                  // заражение: x и z центра, р�
 
 CBUFFER_START(UnityPerMaterial)
 float4 _Color, _Lo, _Hi, _Line;
-float4 _H0, _H1, _H2, _H3;       // два сквозных отверстия в модели оружия: x от, x до, центр y, полуширина; полувысота, круглое ли
+float4 _H0, _H1;                 // сквозное отверстие в модели оружия: x от, x до, центр y, полуширина; полувысота, круглое ли
 float _Rough, _Metal, _Fade, _Flash, _TexM, _Paint, _Alpha, _Emit, _Dim; // _Dim — сколько света неба не попадает в помещение
 CBUFFER_END
 
@@ -115,7 +115,7 @@ void Clip(VaryS i)
     if (_S20Bare < .5 && i.a.w > .97) { float k; float3 n = Unit(i.n); float4 q = Leaf(i.w, n, PIN(i), k); if (k > .3 && q.w > abs(dot(n, normalize(GetWorldSpaceViewDir(i.w)))) * 1.45) discard; } // на краю кроны остаются отдельные листья
 #endif
 #ifdef HANDS
-    if (Hole(i.m, _H0, _H1) || Hole(i.m, _H2, _H3) != (_Paint > .5)) discard; // _Paint: показать только то, что внутри второго отверстия
+    if (Hole(i.m, _H0, _H1)) discard;
 #endif
     if (_Fade < .995 && _Fade <= Ign(i.cs.xy)) discard;
 }

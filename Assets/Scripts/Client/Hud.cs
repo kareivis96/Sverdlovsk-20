@@ -109,14 +109,14 @@ namespace S20.Client
         }
         void Slots(Player me, Profile p, Derived d)
         {
-            var bags = p.Bags(); var n = p.quick.Select(id => id != null ? Inv.Count(bags, o => o.id == id) : 0).ToArray(); if (!Diff("slots", string.Join("|", Profile.SLOTS.Select(s => p.equip[s]?.id)) + me.active + string.Join(",", p.quick) + string.Join(",", n) + d.quick)) return; slots.Clear();
-            foreach (var (s, k) in new[] { ("w1", In.Name(Bind.Gun1)), ("w2", In.Name(Bind.Gun2)), ("knife", In.Name(Bind.Knife)) }) { var it = p.equip[s]; var e = Div("slot" + (s == "knife" ? " sm" : "") + (me.active == s ? " act" : ""), it != null ? Img(Icon(it.id), "img") : null, Key(k)); if (it != null) e.style.borderBottomColor = Tier(it.d.tier); slots.Add(e); }
+            var bags = p.Bags(); var n = p.quick.Select(id => id != null ? Inv.Count(bags, o => o.id == id) : 0).ToArray(); if (!Diff("slots", string.Join("|", Profile.SLOTS.Select(s => Sig(p.equip[s]))) + me.active + string.Join(",", p.quick) + string.Join(",", n) + d.quick)) return; slots.Clear();
+            foreach (var (s, k) in new[] { ("w1", In.Name(Bind.Gun1)), ("w2", In.Name(Bind.Gun2)), ("knife", In.Name(Bind.Knife)) }) { var it = p.equip[s]; var e = Div("slot" + (s == "knife" ? " sm" : "") + (me.active == s ? " act" : ""), it != null ? Img(Icon(it), "img") : null, Key(k)); if (it != null) e.style.borderBottomColor = Tier(it.d.tier); slots.Add(e); }
             for (int i = 0; i < Math.Min(d.quick, Profile.QUICK_MAX); i++) { var id = p.quick[i]; var e = Div("slot sm" + (i == 0 ? " gap" : "") + (id != null && n[i] == 0 ? " none" : ""), id != null ? Img(Icon(id), "img") : null, Key(In.Name(Bind.Quick1 + i)), id != null ? H(n[i] + "", "n") : null); if (id != null) e.style.borderBottomColor = Tier(Data.items[id].tier); slots.Add(e); }
         }
         void Weapon(Player me, Profile p)
         {
-            var it = p.equip[me.active]; bool gun = it?.d.cat == "weapon"; int left = gun ? Inv.Count(p.Bags(), o => o.d.cat == "ammo" && o.d.cal == it.d.cal) : 0; if (!Diff("ammo", it == null ? "" : $"{it.id}|{it.mag}|{left}|{it.magId}")) return; ammo.Clear(); if (it == null) return;
-            var las = Div("las"); las.style.backgroundColor = Tier(it.d.tier); ammo.Add(Div("row", las, H(it.d.name, "gn"))); if (gun) ammo.Add(Div("cnt" + (it.mag <= it.d.mag * .25 ? " low" : ""), H(it.mag + "", "m"), H(left + "", "l")), T(it.mag > 0 && it.magId != null ? Data.items[it.magId].name : Data.calibers[it.d.cal] + (left > 0 ? "" : ": патронов нет"), "cal")); else ammo.Add(T($"скорость бега +{Math.Round(it.d.move * 100)}%", "cal"));
+            var it = p.equip[me.active]; bool gun = it?.d.cat == "weapon"; int left = gun ? Inv.Count(p.Bags(), o => o.d.cat == "ammo" && o.d.cal == it.d.cal) : 0; if (!Diff("ammo", it == null ? "" : $"{Sig(it)}|{it.mag}|{left}|{it.magId}")) return; ammo.Clear(); if (it == null) return;
+            var las = Div("las"); las.style.backgroundColor = Tier(it.d.tier); ammo.Add(Div("row", las, H(it.d.name, "gn"))); if (gun) ammo.Add(Div("cnt" + (it.mag <= it.gun.mag * .25 ? " low" : ""), H(it.mag + "", "m"), H(left + "", "l")), T(it.mag > 0 && it.magId != null ? Data.items[it.magId].name : Data.calibers[it.d.cal] + (left > 0 ? "" : ": патронов нет"), "cal")); else ammo.Add(T($"скорость бега +{Math.Round(it.d.move * 100)}%", "cal"));
         }
         /// <summary>Перекрестие расходится ровно на текущий разброс. В прицеле, на бегу и при осмотре его нет, с ножом и в баре остаётся точка.</summary>
         void Aim(Player me, View view, float dt, float H)
