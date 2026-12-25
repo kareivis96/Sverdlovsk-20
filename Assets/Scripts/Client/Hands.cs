@@ -13,10 +13,12 @@ namespace S20.Client
     public struct Sight
     {
         /// <summary>Высота линии прицеливания, увеличение, расстояние от глаза до начала ствольной коробки в метрах.</summary>
-        public float line, zoom, eye; /// <summary>Коллиматор с красной точкой; оптика, которая закрывает экран.</summary>
+        public float line, zoom, eye; /// <summary>Коллиматор с красной точкой; оптика с увеличением.</summary>
         public bool dot, scope; /// <summary>Отверстия, которых нет в исходной модели: прорезь целика, окно коллиматора.</summary>
         public Vector4 a0, a1, b0, b1; /// <summary>Мушка, если в модели её нет: x, низ, верх.</summary>
-        public Vector3? post;
+        public Vector3? post; /// <summary>Окуляр оптики: где кончается труба и радиус линзы.</summary>
+        public float rear, lens; /// <summary>Какую долю высоты экрана занимает линза у глаза.</summary>
+        public const float SIZE = .66f;
 
         static Sight Iron(float line, float zoom = 1.3f, float eye = .17f) => new Sight { line = line, zoom = zoom, eye = eye };
         /// <summary>Прорезь: от x0 до x1, всё выше y0, полуширина w.</summary>
@@ -25,21 +27,24 @@ namespace S20.Client
         static Sight Window(float x, float y) => new Sight { line = y + 3.85f, zoom = 1.4f, eye = .15f, dot = true, a0 = new Vector4(x - .9f, x + 4.4f, y + 3.85f, 1.25f), a1 = new Vector4(1.5f, 0, 0, 0) };
         /// <summary>Трубка увеличителя перед коллиматором убирается: сквозь неё всё равно не видно.</summary>
         Sight Without(float x0, float x1, float y, float r) { b0 = new Vector4(x0, x1, y, r); b1 = new Vector4(0, 1, 0, 0); return this; }
-        static Sight Scope(float zoom) => new Sight { line = 7.6f, zoom = zoom, eye = .12f, scope = true };
+        /// <summary>x, y, len и bell такие же, как у прицела в модели. Глаз стоит так, чтобы линза заняла на экране SIZE.</summary>
+        static Sight Scope(float zoom, float x, float y, float len, float bell) { float r = bell * .78f, end = x - len / 2 - .1f; return new Sight { line = y, zoom = zoom, scope = true, rear = end, lens = r, eye = r * Hands.GS / (SIZE * Mathf.Tan(Hands.ADS * Mathf.Deg2Rad / 2)) - end * Hands.GS }; }
+        /// <summary>Запасная мушка на трубе прицела стояла бы прямо перед глазом.</summary>
+        Sight Bare(float x0, float x1, float y, float h, float w) { b0 = new Vector4(x0, x1, y, w); b1 = new Vector4(h, 0, 0, 0); return this; }
 
         public static Sight Of(string b, int t)
         {
             switch (b)
             {
-                case "ak74": return t == 2 ? Iron(4.05f).Notch(22.4f, 28.2f, 3.62f, .42f) : t == 3 ? Tube(10, 4.2f) : t == 4 ? Window(12, 4.2f) : Scope(2.6f);
+                case "ak74": return t == 2 ? Iron(4.05f).Notch(22.4f, 28.2f, 3.62f, .42f) : t == 3 ? Tube(10, 4.2f) : t == 4 ? Window(12, 4.2f) : Scope(2.6f, 9, 7.6f, 21, 2.5f);
                 case "aks74u": { var s = Iron(4.5f).Notch(22.4f, 23.6f, 3.95f, .42f); s.post = new Vector3(41.8f, 3, 4.45f); return s; }
-                case "m4": return t == 2 ? Iron(6.25f).Notch(2.5f, 12.5f, 5.3f, .45f).Rim(1.15f) : t == 3 ? Tube(9, 4.4f) : t == 4 ? Window(12, 4.4f) : Scope(2.6f);
+                case "m4": return t == 2 ? Iron(6.25f).Notch(2.5f, 12.5f, 5.3f, .45f).Rim(1.15f) : t == 3 ? Tube(9, 4.4f) : t == 4 ? Window(12, 4.4f) : Scope(2.6f, 9, 8.2f, 20, 2.4f).Bare(-.2f, 4.2f, 11.2f, .85f, 1.2f);
                 case "mp5": return t == 2 ? Iron(5.6f) : t == 3 ? Tube(13, 3.8f) : t == 4 ? Window(14, 3.8f) : Window(17, 3.8f).Without(3, 10.4f, 6.4f, 1.8f);
                 case "vityaz": return t == 2 ? Iron(4.05f).Notch(22.4f, 28.2f, 3.62f, .42f) : t == 3 ? Tube(11, 4.1f) : t == 4 ? Window(11, 4.1f) : Window(15, 4.1f).Without(.6f, 8.4f, 6.8f, 1.8f);
                 case "saiga": return t == 2 ? Iron(4.05f).Notch(22.4f, 28.2f, 3.62f, .42f) : t == 3 ? Tube(10, 4.1f) : Window(12, 4.1f);
                 case "ppsh": return Iron(5.02f);
                 case "sks": { var s = Iron(4.45f, 1.9f); s.post = new Vector3(72.5f, 2, 4.4f); return s; }
-                case "sv98": return Scope(3.2f + t * .7f);
+                case "sv98": return Scope(3.2f + t * .7f, 11, 7, t == 2 ? 26 : t == 5 ? 34 : 30, t == 5 ? 3.3f : 2.8f);
                 case "mr133": return Iron(3.5f, 1.2f);
                 case "pm": return Iron(3.48f, 1.2f, .5f);
                 case "glock": return t < 3 ? Iron(4.02f, 1.2f, .5f).Notch(-.8f, .8f, 3.55f, .32f) : new Sight { line = 5.45f, zoom = 1.25f, eye = .48f, dot = true, a0 = new Vector4(.8f, 5, 5.45f, .85f), a1 = new Vector4(.95f, 0, 0, 0) };
@@ -52,18 +57,20 @@ namespace S20.Client
 
     public sealed class Hands : Rig
     {
-        const float GS = .0105f, L1 = .3f, L2 = .25f, FOV = 50, TAU = Mathf.PI * 2; static readonly Vector4 NONE = new Vector4(1, 0, 0, 0);
-        readonly Node gun, body, mag, post, item; readonly Node[] uarm = new Node[2], farm = new Node[2], hand = new Node[2]; readonly Material gunMat, magMat; readonly Camera cam; readonly Dictionary<string, Mesh> goods = new Dictionary<string, Mesh>();
-        string dress = "", gunKey = ""; public Sight sight; public ItemDef def; float raise, sprint, tuck, push, use, reload, climb, plant, time, kx, kv, kr, kw, bobbed, air; Vector2 sway; double lastYaw, lastPitch;
+        /// <summary>Масштаб моделей оружия и угол обзора рук при прицеливании.</summary>
+        public const float GS = .0105f, ADS = 40; const float L1 = .3f, L2 = .25f, FOV = 50, TAU = Mathf.PI * 2; public const int LAYER = 11; static readonly Vector4 NONE = new Vector4(1, 0, 0, 0);
+        readonly Node gun, body, mag, post, item, glass, cup; readonly Material lensMat; readonly Node[] uarm = new Node[2], farm = new Node[2], hand = new Node[2]; readonly Material gunMat, magMat; readonly Camera cam; readonly Dictionary<string, Mesh> goods = new Dictionary<string, Mesh>();
+        string dress = "", gunKey = ""; public Sight sight; public ItemDef def; float raise, sprint, push, use, reload, climb, plant, time, kx, kv, kr, kw, bobbed, air; Vector2 sway; double lastYaw, lastPitch;
         /// <summary>Насколько оружие у глаз: 0 от бедра, 1 прицел на оси взгляда.</summary>
         public float ads { get; private set; }
 
         public Hands(Lib lib, Camera cam) : base(lib, Lib.New("Hand"), cam.transform, "Руки", 1)
         {
-            this.cam = cam; root.localRotation = Quaternion.Euler(0, -90, 0); gunMat = Lib.New("Hand"); magMat = Lib.New("Hand"); foreach (var m in new[] { mat, gunMat, magMat }) { m.SetVector("_H0", NONE); m.SetVector("_H2", NONE); }
+            this.cam = cam; root.localRotation = SIDE; gunMat = Lib.New("Hand"); magMat = Lib.New("Hand"); foreach (var m in new[] { mat, gunMat, magMat }) { m.SetVector("_H0", NONE); m.SetVector("_H2", NONE); }
             for (int i = 0; i < 2; i++) { uarm[i] = new Node("uarm" + i, root, mat); farm[i] = new Node("farm" + i, root, mat); hand[i] = new Node("hand" + i, root, mat); uarm[i].t.localScale = farm[i].t.localScale = new Vector3(.8f, 1, .8f); }
             gun = new Node("Оружие", root); body = new Node("Модель", gun.t, gunMat); post = new Node("Мушка", gun.t, mat); mag = new Node("Магазин", root, magMat); item = new Node("Предмет", root, mat); body.t.localScale = mag.t.localScale = post.t.localScale = Vector3.one * GS;
-            all = new[] { gun, body, post, mag, item }.Concat(uarm).Concat(farm).Concat(hand).ToArray(); foreach (var n in all) if (n.mr) n.mr.shadowCastingMode = ShadowCastingMode.Off;
+            lensMat = Lib.New("Lens"); glass = new Node("Линза", gun.t, lensMat); cup = new Node("Наглазник", gun.t, mat); glass.t.localScale = cup.t.localScale = Vector3.one * GS; glass.mr.enabled = cup.mr.enabled = false;
+            all = new[] { gun, body, post, mag, item, glass, cup }.Concat(uarm).Concat(farm).Concat(hand).ToArray(); foreach (var n in all) { n.t.gameObject.layer = LAYER; if (n.mr) n.mr.shadowCastingMode = ShadowCastingMode.Off; }
             // Отверстие второго слота у магазина работает наоборот: видно только то, что внутри
             magMat.SetFloat("_Paint", 1);
         }
@@ -136,8 +143,11 @@ namespace S20.Client
             Vector3 S(Vector3 v0, Vector3 v1, Vector3 v2, Vector3 v3) { var m1 = first ? Vector3.zero : (v2 - v0) / (c2.t - t0); var m2 = last ? Vector3.zero : (v3 - v1) / (c3.t - t1); return v1 * (2 * u3 - 3 * u2 + 1) + m1 * (h * (u3 - 2 * u2 + u)) + v2 * (3 * u2 - 2 * u3) + m2 * (h * (u3 - u2)); }
             return knifeAt = new Cut { p = S(c0.p, c1.p, c2.p, c3.p), b = S(c0.b.normalized, c1.b.normalized, c2.b.normalized, c3.b.normalized), e = S(c0.e.normalized, c1.e.normalized, c2.e.normalized, c3.e.normalized) };
         }
+        static readonly Quaternion SIDE = Quaternion.Euler(0, -90, 0); Quaternion face = Quaternion.identity;
+        /// <summary>Куда смотрит туловище. Пока голова повёрнута, руки остаются при нём, а камера уходит в сторону.</summary>
+        public void Face(Quaternion body, bool turned) { face = body; if (turned) root.rotation = body * SIDE; else root.localRotation = SIDE; }
         public void Dim(float v) { foreach (var m in new[] { mat, gunMat, magMat }) m.SetFloat("_Dim", v); }
-        public void Drop() { UnityEngine.Object.Destroy(gunMat); UnityEngine.Object.Destroy(magMat); UnityEngine.Object.Destroy(mat); Destroy(); }
+        public void Drop() { UnityEngine.Object.Destroy(lensMat); UnityEngine.Object.Destroy(gunMat); UnityEngine.Object.Destroy(magMat); UnityEngine.Object.Destroy(mat); Destroy(); }
         static void Wide(Node n) { if (n.mr && n.mf.sharedMesh) n.mr.localBounds = new Bounds(Vector3.zero, Vector3.one * 400); }
 
         void Dress(Player p)
@@ -147,7 +157,22 @@ namespace S20.Client
             def = q[p.active]?.d; k = def != null ? def.@base + "|" + def.tier : ""; if (gunKey == k) return; gunKey = k; raise = 1; body.mr.enabled = def != null; post.mr.enabled = false; mag.mr.enabled = false; meta = null; if (def == null) return;
             var mesh = lib.actors.Get("gun|" + k); body.mf.sharedMesh = mag.mf.sharedMesh = mesh; Wide(body); Wide(mag); meta = new GunMeta(lib.actors.meta["guns"][k]); body.pos = new Vector3(-meta.grip.x * GS, -meta.grip.y * GS, 0); sight = Sight.Of(def.@base, def.tier);
             gunMat.SetVector("_H0", sight.a0 == default ? NONE : sight.a0); gunMat.SetVector("_H1", sight.a1); gunMat.SetVector("_H2", sight.b0 == default ? NONE : sight.b0); gunMat.SetVector("_H3", sight.b1);
+            glass.mr.enabled = cup.mr.enabled = sight.scope; if (sight.scope) { glass.mf.sharedMesh = Disc(sight.rear, sight.line, sight.lens); cup.mf.sharedMesh = Cup(sight.rear, sight.line, sight.lens); glass.pos = cup.pos = body.pos; Wide(glass); Wide(cup); }
             if (sight.post is Vector3 u) { var s = new VMesh(); s.Bar(new Vector3(u.x, u.y, 0), new Vector3(u.x, u.z, 0), .2f, V3.Hex("#26282b"), VMesh.Mat(.5f, .7f), 6); post.mf.sharedMesh = s.Build("Мушка"); post.pos = body.pos; post.mr.enabled = true; Wide(post); }
+        }
+        readonly Dictionary<string, Mesh> eyes = new Dictionary<string, Mesh>();
+        /// <summary>Круг линзы. В uv лежит место на ней: x вправо, y вверх, единица на краю.</summary>
+        Mesh Disc(float x, float y, float r)
+        {
+            string k = $"d{x}|{y}|{r}"; if (eyes.TryGetValue(k, out var m)) return m; const int N = 64; var v = new Vector3[N + 1]; var q = new Vector2[N + 1]; var ix = new int[N * 3]; v[0] = new Vector3(x, y, 0);
+            for (int i = 0; i < N; i++) { float a = i * TAU / N; q[i + 1] = new Vector2(Mathf.Cos(a), Mathf.Sin(a)); v[i + 1] = new Vector3(x, y + q[i + 1].y * r, -q[i + 1].x * r); ix[i * 3] = 0; ix[i * 3 + 1] = i + 1; ix[i * 3 + 2] = (i + 1) % N + 1; }
+            m = new Mesh { name = "Линза", vertices = v, uv = q, triangles = ix }; m.RecalculateBounds(); return eyes[k] = m;
+        }
+        /// <summary>Резиновый наглазник вокруг линзы.</summary>
+        Mesh Cup(float x, float y, float r)
+        {
+            string k = $"c{x}|{y}|{r}"; if (eyes.TryGetValue(k, out var m)) return m; var s = new VMesh(); Color32 c = V3.Hex("#17181a"), d = V3.Hex("#0b0c0d"), g = VMesh.Mat(.82f); void Ring(float x0, float r0, float x1, float r1, Color32 col) => s.Ring(x + x0, r0 * r, x + x1, r1 * r, y, col, g);
+            Ring(-.35f, 1.03f, 0, .995f, d); Ring(-.42f, 1.06f, -.35f, 1.03f, c); Ring(-.42f, 1.06f, -.3f, 1.1f, c); Ring(-.3f, 1.1f, 1.4f, 1.13f, c); Ring(1.4f, 1.13f, 1.5f, 1.15f, c); Ring(1.5f, 1.15f, 2.3f, 1.15f, c); Ring(2.3f, 1.15f, 2.5f, 1.09f, c); return eyes[k] = s.Build("Наглазник");
         }
         /// <summary>Коробка, в которой лежит отъёмный магазин модели. Пусто, если магазин не снимается.</summary>
         static (Vector4 a, Vector4 b)? Magazine(string b, int t)
@@ -173,9 +198,9 @@ namespace S20.Client
         /// <summary>stride: ход шага, look: взгляд игрока, ahead: сколько места перед глазами, bob: сила покачивания из настроек.</summary>
         public void Update(float dt, Player me, double al, float stride, double yaw, double pitch, float ahead, float bob, bool bar)
         {
-            time += dt; Dress(me); bool show = !me.dead; if (root.gameObject.activeSelf != show) root.gameObject.SetActive(show); if (!show) return;
+            time += dt; Dress(me); bool show = !me.dead; if (root.gameObject.activeSelf != show) root.gameObject.SetActive(show); if (!show) { ads = 0; return; }
             float K(float v) => 1 - Mathf.Exp(-dt * v); ads = (float)U.Lerp(me.pads, me.ads, al); float aim = ads * ads * (3 - 2 * ads), go = Mathf.Clamp01((float)me.speed / 4.2f); bool rl = me.reload != null, us = me.use != null, knife = meta != null && meta.knife, ps = meta != null && meta.pistol;
-            raise = Mathf.Max(0, raise - dt * 2.8f); sprint += ((me.sprint ? 1 : 0) - sprint) * K(9); tuck += ((me.roll != null ? 1 : 0) - tuck) * K(18); reload += ((rl ? 1 : 0) - reload) * K(10); use += ((us ? 1 : 0) - use) * K(9); climb += ((me.climb != null ? 1 : 0) - climb) * K(me.climb != null ? 16 : 9); air += ((me.air ? Mathf.Clamp((float)me.vz * .012f, -.05f, .05f) : 0) - air) * K(8);
+            raise = Mathf.Max(0, raise - dt * 2.8f); sprint += ((me.sprint ? 1 : 0) - sprint) * K(9); reload += ((rl ? 1 : 0) - reload) * K(10); use += ((us ? 1 : 0) - use) * K(9); climb += ((me.climb != null ? 1 : 0) - climb) * K(me.climb != null ? 16 : 9); air += ((me.air ? Mathf.Clamp((float)me.vz * .012f, -.05f, .05f) : 0) - air) * K(8);
             // Оружие отстаёт от взгляда и догоняет его
             float ry0 = Mathf.Clamp((float)U.AngDiff(lastYaw, yaw), -.2f, .2f), rp0 = Mathf.Clamp((float)(pitch - lastPitch), -.2f, .2f); lastYaw = yaw; lastPitch = pitch; sway = Vector2.ClampMagnitude(sway + new Vector2(ry0, rp0) * .55f, .09f) * Mathf.Exp(-dt * 9);
             // Отдача: пружина толкает оружие назад и задирает ствол
@@ -187,10 +212,10 @@ namespace S20.Client
             // Прицеливание: линия целик-мушка ложится точно на ось взгляда
             if (meta != null && aim > 0) { var A = new Vector3(meta.grip.x * GS + sight.eye, -(sight.line - meta.grip.y) * GS, 0); P = Vector3.Lerp(P, A, aim); rx *= 1 - aim; ry *= 1 - aim; rz *= 1 - aim; }
             float free = 1 - aim; P += new Vector3(0, by + br + air, bx); P.z -= sway.x * Lerp(.5f, .1f, aim); P.y -= sway.y * Lerp(.4f, .08f, aim); ry += sway.x * Lerp(1.1f, .12f, aim); rz -= sway.y * Lerp(.9f, .1f, aim); rx += sway.x * .8f * free + (float)me.lean * -.25f;
-            P.x += Mathf.Max(-.09f, kx) * Lerp(1, .55f, aim); rz += kr * Lerp(1, .16f, aim); P.y += kr * .02f * free;
+            P.x += Mathf.Max(-.09f, kx) * Lerp(1, sight.scope ? .2f : .55f, aim); rz += kr * Lerp(1, .16f, aim); P.y += kr * .02f * free;
             // Бег: длинное оружие прижато наискось, пистолет опущен
             if (sprint > .01f && !knife) { var R = ps ? new Vector3(.42f, -.18f, .13f) : new Vector3(.3f, -.18f, .1f); P = Vector3.Lerp(P, R + new Vector3(0, by * 1.4f, bx * 1.8f), sprint); ry = Lerp(ry, ps ? .1f : .72f + bobbed * .05f, sprint); rz = Lerp(rz, ps ? -.38f : -.14f, sprint); rx = Lerp(rx, ps ? 0 : -.25f, sprint); }
-            if (tuck > .01f) { P += new Vector3(-.05f, -.12f, 0) * tuck; ry += .5f * tuck; rx -= .3f * tuck; }
+
             // Перелезает: правая рука с оружием поджата, левая опирается о край
             if (climb > .01f) { P += (knife ? new Vector3(-.05f, -.05f, .05f) : new Vector3(-.05f, -.1f, .05f)) * climb; if (!knife) { rz += (ps ? .7f : .45f) * climb; ry += .3f * climb; } rx -= .25f * climb; }
             float len = meta?.muzzle is Vector3 mz ? P.x + (mz.x - meta.grip.x) * GS : .5f; push += ((aim > .5f ? 0 : Mathf.Clamp01((len + .04f - ahead) / .45f)) - push) * K(10); if (push > .01f && !knife) { rz += push * .75f; P.x -= push * .1f; P.y -= push * .07f; }
@@ -232,21 +257,30 @@ namespace S20.Client
             // Ладонь ложится на край препятствия и остаётся на нём, пока край не уйдёт за спину
             bool lay = false; if (me.climb is ClimbState cl)
             {
-                var T = cam.transform; var v = T.InverseTransformPoint(V3.At(cl.ex + cl.dx * .06 + cl.dy * .2, cl.ey + cl.dy * .06 - cl.dx * .2, cl.top + .01)); float u = (float)(cl.t / cl.T); lay = u < .62f;
+                var T = Quaternion.Inverse(face); var v = T * (V3.At(cl.ex + cl.dx * .06 + cl.dy * .2, cl.ey + cl.dy * .06 - cl.dx * .2, cl.top + .01) - cam.transform.position); float u = (float)(cl.t / cl.T); lay = u < .62f;
                 // Настоящий край у самых ног в кадр не попадает, поэтому ладонь держится не ниже нижнего угла экрана и уходит вниз, когда тело поднялось
-                if (v.z > .1f || u < .1f) { Vector3 D(Vector3 w) { w = T.InverseTransformDirection(w); return new Vector3(w.z, w.y, w.x); } float x = Mathf.Clamp(v.z, .4f, .62f); ledge = new Vector3(x, Mathf.Max(v.y / lens, -x * .4f) - .16f * Mathf.SmoothStep(0, 1, (u - .32f) / .4f), Mathf.Clamp(v.x / lens, -.26f, -.12f)); var X = D(V3.At(cl.dx, cl.dy)); var Y = D(Vector3.up); ledgeQ = Quaternion.LookRotation(Vector3.Cross(X, Y), Y); }
+                if (v.z > .1f || u < .1f) { Vector3 D(Vector3 w) { w = T * w; return new Vector3(w.z, w.y, w.x); } float x = Mathf.Clamp(v.z, .4f, .62f); ledge = new Vector3(x, Mathf.Max(v.y / lens, -x * .4f) - .16f * Mathf.SmoothStep(0, 1, (u - .32f) / .4f), Mathf.Clamp(v.x / lens, -.26f, -.12f)); var X = D(V3.At(cl.dx, cl.dy)); var Y = D(Vector3.up); ledgeQ = Quaternion.LookRotation(Vector3.Cross(X, Y), Y); }
             }
             plant += ((lay ? 1 : 0) - plant) * K(lay ? 20 : 11); bool flat = plant > .35f, hilt = knife && use < .5f; if (plant > .01f) { Ll = Vector3.Lerp(Ll, ledge, plant); Lq = Quaternion.Slerp(Lq, ledgeQ, plant); }
             hand[0].mf.sharedMesh = flat ? flatL : hilt ? hiltL : hold ? palmL : fistL; hand[1].mf.sharedMesh = hilt ? hiltR : fistR; Wide(hand[0]); Wide(hand[1]); Reach(1, Rr, Rq, hilt ? HILT : GRIP, new Vector3(-.5f, -1, .55f)); Reach(0, Ll, Lq, flat ? REST : hilt ? new Vector3(HILT.x, HILT.y, -HILT.z) : hold ? HOLD : new Vector3(GRIP.x, GRIP.y, -GRIP.z), new Vector3(-.4f, -1, -.5f)); Flush();
-            // У глаз остаётся только картинка в окуляре
-            bool clear = sight.scope && ads > .82f && def != null; foreach (var n in all) if (n.mr) n.mr.forceRenderingOff = clear;
+            if (Scoped) Eye();
         }
+        /// <summary>Оптика поднята к глазу настолько, что в линзе видно картинку.</summary>
+        public bool Scoped => sight.scope && def != null && meta != null && ads > .35f; /// <summary>Середина линзы от середины экрана и её диаметр, в высотах экрана.</summary>
+        public Vector2 at; public float size;
+        void Eye()
+        {
+            var v = cam.transform.InverseTransformPoint(glass.t.TransformPoint(new Vector3(sight.rear, sight.line, 0))); float r = sight.lens * GS, k = .5f * lens / (Mathf.Max(.03f, v.z) * Mathf.Tan(cam.fieldOfView * Mathf.Deg2Rad / 2)); at = new Vector2(v.x, v.y) * k; size = 2 * r * k;
+            lensMat.SetVector("_Eye", Vector2.ClampMagnitude(new Vector2(v.x, v.y) / r * .55f, 2)); lensMat.SetFloat("_On", Smooth(.4f, .8f, ads)); lensMat.SetFloat("_Px", .8f / Mathf.Max(50, size * .5f * Screen.height));
+        }
+        /// <summary>Что видно в линзе. Без картинки стекло тёмное.</summary>
+        public void Picture(Texture t, bool lit) { lensMat.SetTexture("_MainTex", t); lensMat.SetFloat("_Glow", lit ? 1 : 0); if (!Scoped) lensMat.SetFloat("_On", 0); }
         static float Smooth(float a, float b, float x) { float t = Mathf.Clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); }
         /// <summary>Рука тянется к точке. Плечо сдвигается следом, если длины не хватает: его всё равно не видно.</summary>
         void Reach(int i, Vector3 at, Quaternion turn, Vector3 wrist, Vector3 pole) { float z = i == 1 ? 1 : -1; var t = at + turn * wrist; var s = new Vector3(-.08f, -.27f, .19f * z); var d = t - s; float max = (L1 + L2) * .97f; if (d.magnitude > max) s = t - d.normalized * max; Bend(uarm[i], farm[i], hand[i], s, t, pole, L1, L2); hand[i].pos = at; hand[i].Turn(turn); }
 
         /// <summary>Передаёт шейдеру соотношение углов обзора рук и камеры.</summary>
-        public float Lens(float fov) { float k = Mathf.Tan(fov * Mathf.Deg2Rad / 2) / Mathf.Tan(Mathf.Lerp(FOV, 40, ads) * Mathf.Deg2Rad / 2); Shader.SetGlobalVector("_S20Hand", new Vector4(k, 0, 0, 0)); return lens = k; }
+        public float Lens(float fov) { float k = Mathf.Tan(fov * Mathf.Deg2Rad / 2) / Mathf.Tan(Mathf.Lerp(FOV, ADS, ads) * Mathf.Deg2Rad / 2); Shader.SetGlobalVector("_S20Hand", new Vector4(k, 0, 0, 0)); return lens = k; }
         float lens = 1; Vector3 ledge; Quaternion ledgeQ = Quaternion.identity;
         /// <summary>Место точки модели в мире с учётом того, что руки показаны под своим углом обзора.</summary>
         public Vector3 Point(Vector3 p) { var v = cam.transform.InverseTransformPoint(body.t.TransformPoint(new Vector3(p.x, p.y, -p.z))); v.x *= lens; v.y *= lens; return cam.transform.TransformPoint(v); }

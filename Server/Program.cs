@@ -20,6 +20,7 @@ namespace S20.Server
 
   --port N       порт, TCP и UDP (по умолчанию 7979, переменная S20_PORT)
   --saves ПАПКА  где хранить игроков (по умолчанию saves рядом с программой, переменная S20_SAVES)
+  --dev          разрешить всем игрокам меню разработчика (F1), то же делает S20_DEV=1
   --check        проверить, отвечает ли сервер на этой машине, и выйти
   --help         эта справка
 
@@ -31,29 +32,29 @@ namespace S20.Server
         {
             try { Console.OutputEncoding = new UTF8Encoding(false); } catch (IOException) { }
             string Env(string k) { var v = Environment.GetEnvironmentVariable(k); return string.IsNullOrWhiteSpace(v) ? null : v; }
-            string port = Env("S20_PORT"), saves = Env("S20_SAVES"); bool check = false;
+            string port = Env("S20_PORT"), saves = Env("S20_SAVES"); bool check = false, dev = Env("S20_DEV") is { } on && on != "0" && on != "false";
             for (int i = 0; i < a.Length; i++)
-                if (a[i] == "--port" && i + 1 < a.Length) port = a[++i]; else if (a[i] == "--saves" && i + 1 < a.Length) saves = a[++i]; else if (a[i] == "--check") check = true;
+                if (a[i] == "--port" && i + 1 < a.Length) port = a[++i]; else if (a[i] == "--saves" && i + 1 < a.Length) saves = a[++i]; else if (a[i] == "--check") check = true; else if (a[i] == "--dev") dev = true;
                 else { Console.WriteLine(HELP); return a[i] == "--help" || a[i] == "-h" ? 0 : 2; }
             int num = Net.PORT; if (port != null && (!int.TryParse(port, out num) || num < 1 || num > 65535)) { Console.Error.WriteLine($"Порт «{port}» не годится: нужно число от 1 до 65535."); return 2; }
-            return check ? Check(num) : Serve(num, Path.GetFullPath(saves ?? Path.Combine(AppContext.BaseDirectory, "saves")));
+            return check ? Check(num) : Serve(num, Path.GetFullPath(saves ?? Path.Combine(AppContext.BaseDirectory, "saves")), dev);
         }
         /// <summary>Для Docker: отвечает ли сервер, запущенный на этой же машине.</summary>
         static int Check(int port)
         {
             try { var l = new SockLink("127.0.0.1", port, 3); for (int i = 0; i < 60 && l.Open && l.Ping == 0; i++) Thread.Sleep(50); bool ok = l.Ping > 0; l.Close(); Console.WriteLine(ok ? "Сервер отвечает." : "Сервер не отвечает."); return ok ? 0 : 1; } catch (Exception e) { Console.WriteLine(e.Message); return 1; }
         }
-        static int Serve(int port, string saves)
+        static int Serve(int port, string saves, bool dev)
         {
             string data = Path.Combine(AppContext.BaseDirectory, "data.json"); if (!File.Exists(data)) { Console.Error.WriteLine($"Нет файла {data}. Он должен лежать рядом с программой."); return 1; } Data.Load(File.ReadAllText(data));
             try { Directory.CreateDirectory(saves); string t = Path.Combine(saves, ".check"); File.WriteAllText(t, ""); File.Delete(t); } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Console.Error.WriteLine($"В папку {saves} нельзя писать: {e.Message}"); return 1; }
             Listener net; try { net = new Listener(port); } catch (SocketException e) { Console.Error.WriteLine(e.SocketErrorCode == SocketError.AddressAlreadyInUse || e.SocketErrorCode == SocketError.AccessDenied ? $"Порт {port} занят. Возможно, сервер уже запущен. Другой порт: --port 7980" : $"Не удалось открыть порт {port}: {e.Message}"); return 1; }
-            var store = new FileStore(saves) { background = true }; var lobby = new Lobby(store) { log = Log }; bool stop = false; using var done = new ManualResetEventSlim();
+            var store = new FileStore(saves) { background = true }; var lobby = new Lobby(store) { log = Log, dev = dev }; bool stop = false; using var done = new ManualResetEventSlim();
             // Закрытие окна даёт программе несколько секунд: за это время успеваем записать игроков
             void Halt(PosixSignalContext c) { c.Cancel = true; Volatile.Write(ref stop, true); if (c.Signal == PosixSignal.SIGHUP || c.Signal == PosixSignal.SIGTERM) done.Wait(4000); }
             using var s1 = PosixSignalRegistration.Create(PosixSignal.SIGINT, Halt); using var s2 = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Halt); using var s3 = PosixSignalRegistration.Create(PosixSignal.SIGHUP, Halt);
             if (OperatingSystem.IsWindows()) timeBeginPeriod(1); // иначе пауза в одну миллисекунду длится пятнадцать
-            Log($"Сервер запущен. Порт {net.Port}, TCP и UDP. Игроки хранятся в {saves}"); if (Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") != "true") { var ips = Addresses(); if (ips.Length > 0) Log($"Адрес для друзей в этой сети: {string.Join(" или ", ips.Select(ip => net.Port == Net.PORT ? ip : ip + ":" + net.Port))}"); } Log("Остановить: Ctrl+C");
+            Log($"Сервер запущен. Порт {net.Port}, TCP и UDP. Игроки хранятся в {saves}"); if (Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") != "true") { var ips = Addresses(); if (ips.Length > 0) Log($"Адрес для друзей в этой сети: {string.Join(" или ", ips.Select(ip => net.Port == Net.PORT ? ip : ip + ":" + net.Port))}"); } if (dev) Log("Меню разработчика включено: любой игрок может выдать себе вещи, ставить врагов и менять погоду"); Log("Остановить: Ctrl+C");
 
             var clock = Stopwatch.StartNew(); double next = 0, worst = 0, spent = 0, report = 60; int ticks = 0, late = 0; string error = null, last = null; var work = new Stopwatch();
             while (!Volatile.Read(ref stop))

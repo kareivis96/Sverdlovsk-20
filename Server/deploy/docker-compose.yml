@@ -8,6 +8,8 @@ services:
     build: .
     image: sverdlovsk20-server
     restart: unless-stopped
+    environment:
+      S20_DEV: ${S20_DEV:-0}   # 1 разрешает меню разработчика
     stop_grace_period: 15s
     ports:
       - "7979:7979/tcp"

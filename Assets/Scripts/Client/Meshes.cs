@@ -111,6 +111,12 @@ namespace S20.Client
             if (r2 < 0) r2 = r; var d = (b - a).normalized; var s = Vector3.Cross(d, Mathf.Abs(d.y) > .9f ? Vector3.right : Vector3.up).normalized; var t = Vector3.Cross(d, s);
             for (int i = 0; i < seg; i++) { float p = i * Mathf.PI * 2 / seg, q = (i + 1) * Mathf.PI * 2 / seg, w = (p + q) / 2; Vector3 A(float k) => s * Mathf.Cos(k) + t * Mathf.Sin(k); Quad(a + A(p) * r, a + A(q) * r, b + A(q) * r2, b + A(p) * r2, A(w), col, m); }
         }
+        /// <summary>Гладкое кольцо вокруг оси x: от радиуса r0 в точке x0 до r1 в точке x1, центр на высоте y.</summary>
+        public void Ring(float x0, float r0, float x1, float r1, float y, Color32 col, Color32 m, int seg = 72)
+        {
+            var side = new Vector2(r0 - r1, x1 - x0).normalized; int first = v.Count; for (int i = 0; i <= seg; i++) { float a = i * Mathf.PI * 2 / seg, c = Mathf.Cos(a), s = Mathf.Sin(a); var n = new Vector3(side.x, s * side.y, c * side.y); Add(new Vector3(x0, y + s * r0, c * r0), n, col, m); Add(new Vector3(x1, y + s * r1, c * r1), n, col, m); }
+            for (int i = 0; i < seg; i++) { int k = first + i * 2; ix.AddRange(new[] { k, k + 2, k + 1, k + 1, k + 2, k + 3 }); }
+        }
         public Mesh Build(string name)
         {
             var m = new Mesh { name = name }; m.SetVertexBufferParams(v.Count, MeshPack.LAYOUT); m.SetVertexBufferData(v, 0, 0, v.Count); m.indexFormat = IndexFormat.UInt32; m.SetTriangles(ix, 0); m.RecalculateBounds(); return m;

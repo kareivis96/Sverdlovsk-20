@@ -44,6 +44,8 @@ namespace S20.Sim.Net
         public Func<int, MapData> raidMap = MapGen.GenerateRaid;
         /// <summary>Число для карты. Проверки подставляют своё.</summary>
         public Func<int> seed;
+        /// <summary>Карта для следующего рейда, если её выбрали в меню разработчика.</summary>
+        int? next;
 
         public Lobby(IStore store)
         {
@@ -85,7 +87,7 @@ namespace S20.Sim.Net
                 if (seats.Count >= CROWD) { Refuse(peer, "На сервере нет мест."); return; } var p = store.Load("u-" + key) ?? Profile.Create();
                 s = new Seat { id = "@" + key, nick = nick, ses = new Session { id = "@" + key, profile = p }, at = bar }; seats[key] = s; if (news.TryGetValue(key, out var text)) { s.notice = text; news.Remove(key); } Tell(bar, s, $"{nick} в баре.");
             }
-            s.stamp = "k" + (++joins).ToString("x") + "."; s.client = client; s.peer = peer; peers[peer] = s; s.nick = nick; s.queue = null; log($"{nick} подключился ({peer.Where}), в сети {Online}"); peer.Send(Msg.Welcome, Body(w => w.Str(s.id).Str(nick).Str(s.stamp).F64(U.Now())));
+            s.stamp = "k" + (++joins).ToString("x") + "."; s.client = client; s.peer = peer; peers[peer] = s; s.nick = nick; s.queue = null; log($"{nick} подключился ({peer.Where}), в сети {Online}"); peer.Send(Msg.Welcome, Body(w => w.Str(s.id).Str(nick).Str(s.stamp).F64(U.Now()).Bit(dev)));
             // Тело ждало в рейде: возвращаемся в него. Рейд, который кончился без игрока, приводит в бар
             if (s.at != bar && (!s.here || s.Me.dead || s.Me.gone)) ToBar(s); else Go(s, s.at);
         }
@@ -128,7 +130,7 @@ namespace S20.Sim.Net
         }
         void Spawn(Seat s, Place p)
         {
-            var me = p.room.AddPlayer(s.id, s.ses.profile, Spot(p, s.squad)); me.nick = s.nick; me.squad = p == bar ? 1 : s.squad; me.num = p.nums = p.nums % 250 + 1; s.ses.room = p.room; s.ses.me = me; s.here = true; if (p.Raid is { } r) { p.been.Add(s.id); r.Enter(me); } me.st = me.p.Derive(me.buffs);
+            var me = p.room.AddPlayer(s.id, s.ses.profile, Spot(p, s.squad)); me.nick = s.nick; me.cheat = s.ses.cheat; me.squad = p == bar ? 1 : s.squad; me.num = p.nums = p.nums % 250 + 1; s.ses.room = p.room; s.ses.me = me; s.here = true; if (p.Raid is { } r) { p.been.Add(s.id); r.Enter(me); } me.st = me.p.Derive(me.buffs);
         }
         void Say(Seat s, string text, bool bad = true) { if (s.Online) s.peer.Send(Msg.Say, Body(w => w.Str(text).Bit(bad))); }
 
@@ -137,7 +139,7 @@ namespace S20.Sim.Net
         Seat Of(Session s) => seats[s.id.Substring(1)];
         Res Do(Seat s, Cmd c)
         {
-            if (!s.here || s.waiting) return Res.Err("Идёт загрузка"); if (c.t == "action") return Res.Err("Это приходит вместе с движением");
+            if (!s.here || s.waiting) return Res.Err("Идёт загрузка"); if (c.t == "action") return Res.Err("Это приходит вместе с движением"); if (c.t == "dev" && dev) log($"{s.nick}, меню разработчика: {c.a} {c.id} {c.i}");
             try { return Run(s.ses, c); } catch (Exception e) when (!(e is WireException)) { log($"{s.nick}: команда «{c.t}» не выполнена: {e.GetType().Name} {e.Message}"); return Res.Err("Сервер не смог это выполнить"); }
         }
         protected override Res Travel(Session ses, Cmd c)
@@ -148,7 +150,8 @@ namespace S20.Sim.Net
                 case "leave": if (inBar) return Res.Ok(); if (s.Alive) { s.Me.dead = true; s.Me.hp = 0; s.at.room.OnPlayerDeath(s.Me, new Hurt { kind = "repeat" }); log($"{s.nick} бросил рейд"); } Settle(s); ToBar(s); return Res.Ok();
                 case "raid": case "suspend": case "resume": case "abandon": case "reset": return Res.Err("На общем сервере этого нет");
                 case "queue": case "squad": case "join": if (!inBar) return Res.Err("Это можно сделать только в баре"); if (c.i >= 1 && c.i <= SQUADS) s.squad = c.i; if (c.t == "squad") return Res.Ok(); break;
-                case "unqueue": s.queued = false; return Res.Ok(); default: return null;
+                case "unqueue": s.queued = false; return Res.Ok();
+                case "dev": next = c.i; return Res.Ok(); default: return null;
             }
             if (Heavy(s)) return Res.Err("С таким весом вы не дойдёте"); if (c.t == "queue") { if (!s.queued) { s.queued = true; s.queuedAt = clock; } return Res.Ok(); }
             var p = places.Find(q => q.id == c.tier && Joinable(q)); if (p == null) return Res.Err("К этому рейду уже не присоединиться"); if (p.been.Contains(s.id)) return Res.Err("Вы уже были в этом рейде"); s.queued = false; Save(ses); log($"{s.nick} догоняет рейд {p.id}"); Go(s, p); return Res.Ok();
@@ -182,7 +185,7 @@ namespace S20.Sim.Net
             var p = new Place { id = ++placeIds, kind = "raid", made = clock }; Build(p); places.Add(p); readySince = -1; log($"Рейд {p.id}: {string.Join(", ", team.Select(s => s.nick))}, карта {p.seed}");
             foreach (var s in team) { s.queued = false; Save(s.ses); Go(s, p); }
         }
-        void Build(Place p) { int n = p.seed = seed(); var gen = raidMap; p.room = null; p.job = Task.Run(() => { var m = gen(n); return ((Room)new RaidRoom(m) { multi = true }, Net.Print(m)); }); }
+        void Build(Place p) { int n = p.seed = next ?? seed(); next = null; var gen = raidMap; p.room = null; p.job = Task.Run(() => { var m = gen(n); return ((Room)new RaidRoom(m) { multi = true }, Net.Print(m)); }); }
         /// <summary>Отряд начинает вместе. Другие отряды начинают как можно дальше от него и от областей.</summary>
         Pt Spot(Place p, int squad)
         {
@@ -269,14 +272,14 @@ namespace S20.Sim.Net
 
         /* ---------- Рассылка ---------- */
         static readonly HashSet<string> OWN = new HashSet<string> { "pickup", "note", "quest", "kill", "closeloot", "reveal", "noammo", "dry", "exit", "finish" };
-        static readonly HashSet<string> GUESSED = new HashSet<string> { "shot", "jump", "land", "roll", "climb", "swap", "slash", "reload", "use", "unuse", "dry", "noammo", "drop" };
-        static readonly HashSet<string> NEAR = new HashSet<string> { "hit", "growl", "spotted", "burnin", "zap", "jump", "land", "roll", "climb", "swap", "slash", "reload", "use", "unuse", "open", "drop" };
+        static readonly HashSet<string> GUESSED = new HashSet<string> { "shot", "jump", "land", "climb", "swap", "slash", "reload", "use", "unuse", "dry", "noammo", "drop" };
+        static readonly HashSet<string> NEAR = new HashSet<string> { "hit", "growl", "spotted", "burnin", "zap", "jump", "land", "climb", "swap", "slash", "reload", "use", "unuse", "open", "drop" };
         void Events(Place p)
         {
             var list = p.room.events; if (list.Count == 0) return; foreach (var s in seats.Values)
             {
                 if (s.at != p || !s.here || s.waiting || !s.Online) continue; var w = new Wr(); int n = 0; w.U32(s.visit).F64(p.room.t).U16(0);
-                foreach (var e in list) { bool mine = e.who == s.id; if (e.t == "impact" || OWN.Contains(e.t) && !mine || GUESSED.Contains(e.t) && mine || !mine && e.by != s.id && NEAR.Contains(e.t) && U.Dist(e.x, e.y, s.Me.x, s.Me.y) > 130) continue; Codec.Write(w, e); n++; }
+                foreach (var e in list) { bool mine = e.who == s.id; if (e.t == "impact" || e.t == "weather" || OWN.Contains(e.t) && !mine || GUESSED.Contains(e.t) && mine || !mine && e.by != s.id && NEAR.Contains(e.t) && U.Dist(e.x, e.y, s.Me.x, s.Me.y) > 130) continue; Codec.Write(w, e); n++; }
                 if (n == 0) continue; w.Set(12, (byte)n); w.Set(13, (byte)(n >> 8)); s.peer.Send(Msg.Events, w.Done());
             }
             list.Clear();
@@ -314,7 +317,7 @@ namespace S20.Sim.Net
         static string PartJson(Seat s, Part k) => k == Part.Bags ? Json(w => { SaveFormat.Bags(w.Open('{'), s.ses.profile); w.Close('}'); }) : k == Part.Self ? Json(w => { Self(w.Open('{'), s, true); w.Close('}'); }) : null;
         static void Self(SaveFormat.W w, Seat s, bool full)
         {
-            var me = s.Me; w.Key("open").Num(me.open?.id ?? -1).Key("buffs").Open('['); foreach (var b in me.buffs) w.Open('{').Key("id").Str(b.id).Key("t").Num(full ? Math.Round(b.t, 2) : Math.Floor((b.t + s.at.room.t) / 3)).Close('}'); w.Close(']').Key("marks").Open('[');
+            var me = s.Me; w.Key("cheat").Num((int)me.cheat).Key("open").Num(me.open?.id ?? -1).Key("buffs").Open('['); foreach (var b in me.buffs) w.Open('{').Key("id").Str(b.id).Key("t").Num(full ? Math.Round(b.t, 2) : Math.Floor((b.t + s.at.room.t) / 3)).Close('}'); w.Close(']').Key("marks").Open('[');
             if (s.at.Raid is { } r) foreach (var m in r.marks) if (m.who == s.id) w.Open('{').Key("id").Num(m.id).Key("quest").Str(m.quest).Key("item").Str(m.item).Key("area").Str(m.area).Key("x").Num(m.x).Key("y").Num(m.y).Close('}'); w.Close(']');
         }
         /// <summary>Отправляет изменившиеся части профиля. all: клиент только что что-то сделал и мог угадать неверно, нужны все.</summary>
@@ -329,7 +332,8 @@ namespace S20.Sim.Net
             var p = s.at; Things(p); People(p); s.npcs.Clear(); s.snap = 0; s.force = false; var me = s.Me; string conts = Json(w => { w.Open('['); foreach (var c in p.room.conts) RaidRoom.Write(w, c); w.Close(']'); }), npcs = Npcs(p, 0), crew = People(p.crew.Values, new string[0]);
             s.peer.Send(Msg.Full, Body(w => { w.U32(s.visit).F64(p.room.t).U8(Flags(p)).I32(p.probe).F64(me.enterT).Str(conts).Str(npcs).Str(crew); for (int i = 0; i < 4; i++) { string key = PartKey(s, (Part)i); s.parts[i] = key; w.Str(PartJson(s, (Part)i) ?? key); } w.F32(me.yaw).F32(me.pitch); Own(w, s); })); s.queue = null;
         }
-        static int Flags(Place p) => (p.run ? 1 : 0) | (p.Raid is { exitsOpen: true } ? 2 : 0);
+        /// <summary>Идёт ли время, открыты ли Окна, стоят ли враги, и номер погоды в старших битах: из меню разработчика её меняют на ходу.</summary>
+        static int Flags(Place p) => (p.run ? 1 : 0) | (p.Raid is { } r ? (r.exitsOpen ? 2 : 0) | (r.calm ? 4 : 0) | Array.IndexOf(Dev.WEATHER, r.map.weather) + 1 << 3 : 0);
         static void Own(Wr w, Seat s) { var me = s.Me; w.U32(s.ack); Pred.Of(me).Write(w); w.F32(me.hp).U8((me.heal != null ? 1 : 0) | (me.burn > 0 ? 2 : 0) | (me.exit is { on: true } ? 4 : 0) | (me.dead ? 8 : 0)).F32(me.exit?.t ?? 0); }
         /// <summary>Снимок мира в один пакет: сам игрок, другие люди и столько врагов, сколько поместится. Первыми идут ближние и те, о ком дольше молчали.</summary>
         byte[] Snap(Seat s)

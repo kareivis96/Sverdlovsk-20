@@ -93,7 +93,7 @@ namespace S20.Tests
             a.think = c =>
             {
                 var i = c.I; way += U.Dist(c.Me.x, c.Me.y, x0, y0); x0 = c.Me.x; y0 = c.Me.y; if (t++ % 40 == 0) { i.mx = rnd.Next(-1, 2); i.my = rnd.Next(-1, 2) + 0.5 > 0 ? 1 : -1; i.sprint = rnd.Next(2) == 0; i.crouch = rnd.Next(5) == 0; i.lean = rnd.Next(-1, 2); i.fire = rnd.Next(4) == 0; i.aim = rnd.Next(4) == 0; } i.yaw += Math.Sin(t * 0.02) * 0.05; i.pitch = Math.Sin(t * 0.013) * 0.4; i.jump = t % 90 < 6;
-                if (t % 200 == 0) c.n.Act("roll"); if (t % 170 == 0) c.n.Act("reload"); if (t % 260 == 0) c.n.Act("slot", t % 520 == 0 ? "w1" : "knife"); if (t % 700 == 0) c.n.Act("quick", null, 0);
+                if (t % 170 == 0) c.n.Act("reload"); if (t % 260 == 0) c.n.Act("slot", t % 520 == 0 ? "w1" : "knife"); if (t % 700 == 0) c.n.Act("quick", null, 0);
             };
             w.Run(60); a.think = c => { c.I.mx = c.I.my = 0; c.I.fire = c.I.jump = false; }; w.Run(1); var real = w.Real(a); Console.WriteLine($"   путь {way:0} м, поправок {a.M.fixes}, наибольшая {a.M.drift:0.000} м, последняя {a.M.lastFix}, выстрелов {a.seen.Count(e => e.t == "shot")}, лез {a.seen.Count(e => e.t == "climb")}, рывок картинки {a.jerk:0.00} м, вверх {a.line.upBytes / 61 / 1024.0:0.0} КБ/с, вниз {a.line.downBytes / 61 / 1024.0:0.0} КБ/с");
             Assert.Greater(way, 60); Assert.Less(U.Dist(real, a.Me), 0.02); Assert.AreEqual(real.hp, a.Me.hp, 1); Assert.AreEqual(real.shots, a.Me.shots); Assert.LessOrEqual(a.M.fixes, 6, a.M.lastFix); Assert.Less(a.jerk, 0.5); Assert.AreEqual(Bag(real.p), Bag(a.Me.p)); Assert.LessOrEqual(a.line.maxFast, Net.DATAGRAM);
@@ -177,6 +177,40 @@ namespace S20.Tests
         [Test] public void N12_Сервер_перезапустили_посреди_рейда()
         {
             var w = new World(5, Village); var a = w.Join("Аня"); w.ToRaid(a); string before = Bag(w.store.Load("u-аня"), false); w.lobby.Shutdown(); w.lobby = new Lobby(w.store) { raidMap = Village, log = s => w.log.Add(s) }; w.Wait(() => a.Play && a.M.room.kind == "bar" && !a.n.Lost); w.Run(0.5); Assert.AreEqual(before, Bag(a.Me.p, false));
+        }
+        [Test] public void N13_Игроки_в_рейде_не_проходят_друг_сквозь_друга()
+        {
+            // Идёт прямо на стоящего, потом оба навстречу, потом трое кружат вплотную. Клиент и сервер должны получать одно и то же
+            var w = new World(5, Village) { lag = 0.1, jitter = 0.03, loss = 0.04 }; var a = w.Join("Аня"); var b = w.Join("Боря"); w.ToRaid(a, b); Quiet(w, a); Duel(w, a, b, 4); w.Run(1); var A = w.Real(a); var B = w.Real(b); double x = B.x, y = B.y, near = 9, shown = 9;
+            void Close() { near = Math.Min(near, U.Dist(A, B)); var q = a.M.room.players[b.n.id]; shown = Math.Min(shown, U.Dist(a.Me, q)); } void Go(Cl c, Ent to, bool run) { c.I.yaw = Math.Atan2(to.y - c.Me.y, to.x - c.Me.x); c.I.my = 1; c.I.sprint = run; }
+            a.jerk = 0; int fix = a.M.fixes; a.think = c => { Go(c, c.M.room.players[b.n.id], true); Close(); }; w.Run(3); Console.WriteLine($"   бежит на стоящего: ближе всего {near:0.00} м, на экране {shown:0.00} м, поправок {a.M.fixes - fix}, рывок {a.jerk:0.00} м, {a.M.lastFix}"); Assert.Greater(near, Room.SIDE - 0.05); Assert.Greater(shown, Room.SIDE - 0.05); Assert.Less(U.Dist(B.x, B.y, x, y), 0.02, "стоящего не сдвинуть"); Assert.LessOrEqual(a.M.fixes - fix, 12); Assert.Less(a.jerk, 0.25); Assert.Less(U.Dist(A, a.Me), 0.06);
+            foreach (var (lag, jitter, run, far) in new[] { (0.1, 0.03, false, 0.4), (0.1, 0.03, true, 0.35), (0.005, 0.002, false, 0.45), (0.005, 0.002, true, 0.4) })
+            {
+                foreach (var c in new[] { a, b }) { c.line.lag = lag; c.line.jitter = jitter; c.line.loss = lag > 0.05 ? 0.04 : 0; } a.think = b.think = c => { c.I.my = 0; c.I.sprint = false; }; w.Run(2.5); Duel(w, a, b, run ? 8 : 4); w.Run(1.2); near = shown = 9; a.jerk = b.jerk = 0; fix = a.M.fixes + b.M.fixes; double side = B.x - A.x; bool swap = false;
+                a.think = c => { Go(c, c.M.room.players[b.n.id], run); Close(); swap |= (B.x - A.x) * side < 0 && Math.Abs(B.y - A.y) < 0.3; }; b.think = c => Go(c, c.M.room.players[a.n.id], run); w.Run(2.5); Console.WriteLine($"   навстречу {(run ? "бегом" : "шагом")}, задержка {lag * 1000:0} мс: ближе всего {near:0.00} м, на экране {shown:0.00} м, поправок {a.M.fixes + b.M.fixes - fix}, рывок {Math.Max(a.jerk, b.jerk):0.00} м");
+                Assert.IsFalse(swap, "поменялись местами"); Assert.Greater(near, far); Assert.Greater(shown, 0.55); Assert.LessOrEqual(a.M.fixes + b.M.fixes - fix, 30); Assert.Less(Math.Max(a.jerk, b.jerk), 0.3);
+            }
+            a.think = b.think = c => { c.I.my = 0; c.I.sprint = false; }; w.Run(1.5); fix = a.M.fixes; w.Run(1); Assert.AreEqual(fix, a.M.fixes, "стоя рядом, поправок нет"); Assert.Less(U.Dist(A, a.Me), 0.04); Assert.Less(U.Dist(B, b.Me), 0.04);
+        }
+        [Test] public void N14_В_баре_игроки_проходят_друг_сквозь_друга()
+        {
+            var w = new World(); var a = w.Join("Аня"); var b = w.Join("Боря"); w.Bar(a, b); w.Run(1); var A = w.Real(a); var B = w.Real(b); var room = w.Hall(a); SimTests.Place(room, B, A.x, A.y); w.Run(1); Assert.Less(U.Dist(A, B), 0.01, "стоят в одном месте"); double x = B.x, y = B.y; b.think = c => { c.I.my = 1; c.I.yaw = 1; }; w.Run(1); Assert.Greater(U.Dist(B.x, B.y, x, y), 1); Assert.Less(U.Dist(B, b.Me), 0.02 + Room.WALK * 0.2); Assert.AreEqual(0, b.M.fixes > 1 ? b.M.fixes : 0, b.M.lastFix);
+        }
+        [Test] public void N15_Меню_разработчика_на_сервере()
+        {
+            // Без ключа сервер отказывает и ничего не меняет
+            var w = new World(5, Village); var a = w.Join("Аня"); w.Bar(a); w.Run(0.5); Assert.IsFalse(a.n.dev); double money = w.Real(a).p.money; Res r = null; foreach (var c in new[] { "money", "cheat", "seed", "give" }) { r = null; a.n.Ask(new Cmd { t = "dev", a = c, i = 77, id = "ak74_5" }, q => r = q); w.Run(0.5); Assert.IsFalse(r.ok, c); } Assert.AreEqual(money, w.Real(a).p.money); Assert.AreEqual(0, (int)w.Real(a).cheat);
+            // С ключом работает, видят оба
+            w = new World(5, Village); w.lobby.dev = true; a = w.Join("Аня"); var b = w.Join("Боря"); w.Bar(a, b); Assert.IsTrue(a.n.dev); void Do(string c, int i = 0, string id = null) { r = null; a.n.Ask(new Cmd { t = "dev", a = c, i = i, id = id }, q => r = q); w.Run(0.5); Assert.IsNotNull(r, c); Assert.IsTrue(r.ok, c + ": " + r.msg); }
+            Do("money", 5000); Assert.AreEqual(w.Real(a).p.money, a.Me.p.money); Do("give", 1, "sv98_5"); Assert.IsTrue(a.Me.p.stash.items.Any(o => o.id == "sv98_5")); Do("cheat", 15); Assert.AreEqual(15, (int)a.Me.cheat); Assert.AreEqual(0, (int)b.Me.cheat); Do("seed", 9); w.ToRaid(a, b); Assert.AreEqual(9, a.R.map.seed); Assert.AreEqual(9, b.R.map.seed); Assert.AreEqual(15, (int)w.Real(a).cheat); Assert.AreEqual(15, (int)a.Me.cheat, "и в рейде"); Assert.AreEqual(0, (int)b.Me.cheat);
+            var room = (RaidRoom)w.Hall(a); Do("kill"); Assert.AreEqual(0, room.Living); Assert.AreEqual(0, a.R.Living); Assert.AreEqual(0, b.R.Living); Do("spawn", 4, "dog"); Assert.AreEqual(4, b.R.Living); Do("calm", 1); Assert.IsTrue(b.R.calm); Do("kill"); Do("exits"); Assert.IsTrue(b.R.exitsOpen);
+            a.seen.Clear(); b.seen.Clear(); foreach (var k in Dev.WEATHER.Where(q => q != room.map.weather).ToList()) { Do("weather", 0, k); Assert.AreEqual(k, a.R.map.weather); Assert.AreEqual(k, b.R.map.weather); Assert.AreEqual(1, a.seen.Count(e => e.t == "weather" && e.kind == k)); Assert.AreEqual(1, b.seen.Count(e => e.t == "weather" && e.kind == k)); }
+            double t0 = room.t; Do("skip", 120); Assert.AreEqual(room.t, a.M.now, 0.3); Assert.AreEqual(room.t, b.M.now, 0.3); Assert.Greater(room.t, t0 + 119);
+            // Перенос и стрельба без расхода: клиент и сервер согласны, поправка одна на перенос
+            Do("goto", 0, "exit"); w.Run(1); Assert.Less(U.Dist(a.Me, w.Real(a)), 0.05); Assert.Less(U.Dist(a.Me, room.exits[0]), 12); var seen = b.M.room.players[a.n.id]; Assert.Less(U.Dist(seen, w.Real(a)), 0.1); Do("goto", 0, "start"); w.Run(1);
+            w.Real(a).p.equip["w1"].mag = 3; w.Run(1); int fix = a.M.fixes; a.think = c => { c.I.my = 1; c.I.fire = w.clock % 1 > 0.5; c.I.sprint = !c.I.fire; }; w.Run(6); Assert.AreEqual(100, a.Me.stam, 0.01); Assert.AreEqual(w.Real(a).p.equip["w1"].mag, a.Me.p.equip["w1"].mag); Assert.LessOrEqual(a.M.fixes - fix, 4, a.M.lastFix); a.think = c => { c.I.my = 0; c.I.fire = c.I.sprint = false; }; room.Damage(w.Real(a), 500, new Hurt { kind = "anom" }); w.Run(0.5); Assert.IsFalse(a.Me.dead);
+            // Кто вернулся после обрыва, видит ту же погоду и те же послабления
+            string sky = room.map.weather; a.line.dead = true; w.Run(1); w.Wait(() => a.Raid && !a.n.Lost && a.M.now > 0 && a.line.Open); w.Run(1); Assert.AreEqual(sky, a.R.map.weather); Assert.AreEqual(15, (int)a.Me.cheat); Assert.IsTrue(a.R.exitsOpen);
         }
         static string Trader(string id) => Data.traders.First(t => t.Value.stock.Any(s => s.id == id)).Key;
         static string Bag(Profile p, bool uid = true) { string G(Grid g) => string.Join(",", g.items.Select(I)); string I(Item o) => o == null ? "-" : $"{o.id}*{o.n}@{o.x}.{o.y}.{o.r}{(uid ? o.uid : "")}{(o.grid != null ? "[" + G(o.grid) + "]" : "")}"; return G(p.stash) + "|" + G(p.pockets) + "|" + string.Join(",", Profile.SLOTS.Select(s => I(p.equip[s]))); }

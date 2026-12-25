@@ -29,6 +29,8 @@ namespace S20.Sim
         public RaidInfo raid; internal J snap; internal double savedT, savedHp;
         /// <summary>Что сказать игроку при входе, если запись рейда не прочиталась.</summary>
         public string notice;
+        /// <summary>Послабления из меню разработчика. Хранятся здесь, потому что игрок в комнате каждый раз новый.</summary>
+        public Cheat cheat;
     }
     public sealed class Cmd
     {
@@ -39,6 +41,8 @@ namespace S20.Sim
     /// <summary>Команды игрока, общие для одиночной игры и общего сервера. Переходы между баром и рейдом каждый делает по-своему.</summary>
     public abstract class Rules
     {
+        /// <summary>Работает ли меню разработчика.</summary>
+        public bool dev;
         protected abstract void Save(Session s);
         /// <summary>Уйти в рейд, вернуться в бар и всё, что меняет комнату. null, если такой команды нет.</summary>
         protected abstract Res Travel(Session s, Cmd c);
@@ -75,6 +79,7 @@ namespace S20.Sim
                         return room.UseItem(me, it.id, it, g, c.from.c == "loot" ? loot : null) ? Res.Ok() : Res.Err("Сейчас не применить");
                     }
                 case "fold": { var r = p.Fold(c.from, loot); if (r.ok) Touch(); return Saved(r); }
+                case "dev": if (!dev) return Res.Err("Меню разработчика на этом сервере выключено"); if (c.a == "seed") break; return Saved(Dev.Run(room, s, c));
                 case "bind": if (c.i < 0 || c.i >= p.quick.Length) return Res.Err("Нет такого слота"); p.quick[c.i] = c.id != null && Data.items.TryGetValue(c.id, out var bd) && (bd.cat == "med" || bd.cat == "food") ? c.id : null; return Saved(Res.Ok());
             }
             var go = Travel(s, c); if (go != null) return go;
@@ -92,8 +97,8 @@ namespace S20.Sim
             }
             return Res.Err("Неизвестная команда " + c.t);
         }
-        /// <summary>Нажатие кнопки: рывок, перезарядка, смена оружия, быстрый слот, отмена.</summary>
-        internal static void Act(Room room, Player me, string a, string slot, int i) { if (a == "roll") room.StartRoll(me); else if (a == "reload") room.StartReload(me); else if (a == "slot") room.SelectSlot(me, slot); else if (a == "quick") room.UseQuick(me, i); else if (a == "cancel") room.CancelUse(me); }
+        /// <summary>Нажатие кнопки: перезарядка, смена оружия, быстрый слот, отмена.</summary>
+        internal static void Act(Room room, Player me, string a, string slot, int i) { if (a == "reload") room.StartReload(me); else if (a == "slot") room.SelectSlot(me, slot); else if (a == "quick") room.UseQuick(me, i); else if (a == "cancel") room.CancelUse(me); }
         /// <summary>Убирает пустые кучи. Кто в них копался, видит, что там ничего не осталось.</summary>
         static void Cleanup(Room room)
         {
@@ -111,7 +116,7 @@ namespace S20.Sim
         readonly IStore store; readonly Dictionary<string, Session> sessions = new Dictionary<string, Session>(); static readonly Random rnd = new Random();
         /// <summary>Какую карту собирать для рейда. По умолчанию полная карта на четыре области.</summary>
         public Func<int, MapData> raidMap = MapGen.GenerateRaid;
-        public GameServer(IStore store) { this.store = store; }
+        public GameServer(IStore store) { this.store = store; dev = true; }
 
         public Session Join(string id) { var s = new Session { id = id }; sessions[id] = s; Back(s, store.LoadRaid(id)); return s; }
         protected override void Save(Session s) => store.Save(s.id, s.profile);
@@ -123,8 +128,8 @@ namespace S20.Sim
             if (raid != null) try { var j = J.Parse(raid); var q = RaidRoom.Peek(j); bad = q == null; if (!bad && q.Value.p.raids > s.profile.raids) { s.raid = q.Value.info; s.snap = j; } } catch (Exception e) when (e is FormatException || e is IndexOutOfRangeException || e is ArgumentException || e is NullReferenceException) { bad = true; }
             if (bad) s.notice = "Запись прерванного рейда не прочиталась. Снаряжение вернулось к вам."; if (raid != null && s.raid == null) store.SaveRaid(s.id, null); ToBar(s, false);
         }
-        void ToBar(Session s, bool keep = true) { s.room = new BarRoom(); s.me = s.room.AddPlayer(s.id, s.profile); if (keep) { Save(s); store.SaveRaid(s.id, null); } }
-        void ToRaid(Session s, int seed) { var r = new RaidRoom(raidMap(seed)); s.room = r; s.me = r.AddPlayer(s.id, s.profile); r.Enter(s.me); SaveRaid(s); }
+        void ToBar(Session s, bool keep = true) { s.room = new BarRoom(); s.me = s.room.AddPlayer(s.id, s.profile); s.me.cheat = s.cheat; if (keep) { Save(s); store.SaveRaid(s.id, null); } }
+        void ToRaid(Session s, int seed) { var r = new RaidRoom(raidMap(seed)); s.room = r; s.me = r.AddPlayer(s.id, s.profile); s.me.cheat = s.cheat; r.Enter(s.me); SaveRaid(s); }
         string SaveRaid(Session s) { var text = ((RaidRoom)s.room).Snapshot(s.me); s.savedT = s.room.t; s.savedHp = s.me.hp; store.SaveRaid(s.id, text); return text; }
         static bool Alive(Session s) => s.room is RaidRoom && s.me.summary == null && !s.me.dead;
         public void Tick(double dt)
@@ -160,7 +165,7 @@ namespace S20.Sim
                         if (s.raid == null) return Res.Err("Прерванного рейда нет"); var j = s.snap; var q = SaveFormat.FromJson(j["profile"]); s.raid = null; s.snap = null; RaidRoom r = null; Player pl = null;
                         try { r = RaidRoom.Restore(j, raidMap, s.id, q, out pl); } catch (Exception e) when (e is NullReferenceException || e is ArgumentException || e is InvalidOperationException) { }
                         if (r == null) { ToBar(s); return new Res { ok = true, msg = "Этот рейд не подходит к новой версии игры. Снаряжение вернулось к вам." }; }
-                        s.profile = q; s.room = r; s.me = pl; s.savedT = r.t; s.savedHp = pl.hp; return Res.Ok();
+                        s.profile = q; s.room = r; s.me = pl; pl.cheat = s.cheat; s.savedT = r.t; s.savedHp = pl.hp; return Res.Ok();
                     }
                 case "abandon":
                     {

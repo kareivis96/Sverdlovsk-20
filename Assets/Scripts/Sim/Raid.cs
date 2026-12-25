@@ -8,13 +8,13 @@ namespace S20.Sim
     public sealed partial class RaidRoom : Room
     {
         public const double EXIT_OPEN = 300, RAID_TIME = 1500, EXIT_HOLD = 6, REVEAL = 0.42;
-        public readonly double sight; public List<Exit> exits; public List<Anom> anoms; public List<Mark> marks = new List<Mark>(); public List<(double x, double y, double t)> pings = new List<(double, double, double)>();
+        public double sight; public List<Exit> exits; public List<Anom> anoms; public List<Mark> marks = new List<Mark>(); public List<(double x, double y, double t)> pings = new List<(double, double, double)>();
         public bool exitsOpen; public int pathBudget; public Cont probe; double probeT, hootT; int warned;
 
         public RaidRoom(int seed) : this(MapGen.GenerateRaid(seed)) { }
         public RaidRoom(MapData m) : base(m)
         {
-            sight = m.weather == "fog" ? 32 : m.weather == "rain" ? 46 : m.weather == "night" ? 26 : 62;
+            sight = Sight(m.weather);
             exits = m.exits; foreach (var e in exits) e.id = Id(); anoms = m.anoms; foreach (var a in anoms) a.phase = rng.F() * 5;
             var lr = new Rng(unchecked((uint)(m.seed ^ 0x5bd1e995)));
             foreach (var c in m.conts) { var d = Data.containers[c.type]; conts.Add(Fill(new Cont { id = Id(), type = c.type, name = d.name, x = c.x, y = c.y, rot = c.rot, area = c.area }, Data.RollContainer(lr, c.type, c.tier), d.w, d.h)); }
@@ -53,7 +53,7 @@ namespace S20.Sim
         protected override void Update(double dt)
         {
             pathBudget = 3; var pls = players.Values.Where(p => !p.dead && !p.gone).ToList();
-            for (int i = 0, c = npcs.Count; i < c; i++) { var n = npcs[i]; if (n.dead) continue; double near = 1e9; foreach (var p in pls) near = Math.Min(near, U.Dist(p, n)); Ai.Step(this, n, dt, near); }
+            for (int i = 0, c = npcs.Count; i < c; i++) { var n = npcs[i]; if (n.dead) continue; if (calm) { n.vx = n.vy = n.speed = 0; n.fireT += dt; n.meleeT += dt; n.hurtT += dt; continue; } double near = 1e9; foreach (var p in pls) near = Math.Min(near, U.Dist(p, n)); Ai.Step(this, n, dt, near); }
             foreach (var p in pls) { Hazards(p, dt); Extraction(p, dt); Reveal(p, dt); }
             if (pings.Count > 0 && t - pings[0].t > 2.5) pings.RemoveAt(0);
             // Расписание рейда
@@ -105,7 +105,7 @@ namespace S20.Sim
             foreach (var a in anoms)
             {
                 if (a.kind != "groove" && a.kind != "plumb" || Math.Abs(a.x - p.x) > a.r + 0.2) continue; double d = U.Dist(a, p); if (d > a.r + 0.2) continue;
-                if (a.kind == "groove") p.slow = 0.25; else if (p.roll == null) { double k = 3.4 * dt * (1 - p.st.anom * 0.6); p.x += (a.x - p.x) / (d + 0.1) * k; p.y += (a.y - p.y) / (d + 0.1) * k; }
+                if (a.kind == "groove") p.slow = 0.25; else { double k = 3.4 * dt * (1 - p.st.anom * 0.6); p.x += (a.x - p.x) / (d + 0.1) * k; p.y += (a.y - p.y) / (d + 0.1) * k; }
             }
         }
         /// <summary>В какой области игрок и какая аномалия рядом: то, что показывает экран.</summary>

@@ -73,7 +73,8 @@ namespace S20.Client
         static float Far(float r) => r < .4f ? 38 : r < .9f ? 75 : r < 2.2f ? 150 : 340;
         public static void Cull(Camera cam, float zoom) { var d = new float[32]; d[8] = 38 * zoom; d[9] = 75 * zoom; d[10] = 150 * zoom; cam.layerCullDistances = d; cam.layerCullSpherical = true; }
         /// <summary>Увеличение прицела: в него мелкие предметы видны дальше.</summary>
-        public float zoom = 1;
+        public float zoom = 1; /// <summary>Увеличение всего кадра. Что видно только в оптике, рисуется для одной камеры lens.</summary>
+        public float wide = 1; public Camera lens;
         GameObject Make(string name, Mesh mesh, Material mat, Transform parent, bool shadow = true)
         {
             var g = new GameObject(name); g.transform.SetParent(parent, false); g.AddComponent<MeshFilter>().sharedMesh = mesh; var r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = mat; r.shadowCastingMode = shadow ? ShadowCastingMode.On : ShadowCastingMode.Off; r.lightProbeUsage = LightProbeUsage.Off; r.reflectionProbeUsage = ReflectionProbeUsage.Off; return g;
@@ -314,7 +315,7 @@ namespace S20.Client
         public void Update(Vector3 eye, double x, double y)
         {
             if (map.kind != "bar") Grass(x, y); float far = 1 / Mathf.Max(.002f, Shader.GetGlobalVector("_S20Fog").w) * 1.9f;
-            foreach (var b in batches) { float d = Mathf.Sqrt(b.b.SqrDistance(eye)); if (d > b.cull * zoom || d > far) continue; var rp = new RenderParams(b.mat) { shadowCastingMode = b.shadow && d < 95 ? ShadowCastingMode.On : ShadowCastingMode.Off, receiveShadows = true, worldBounds = b.b }; Graphics.RenderMeshInstanced(rp, b.m, 0, b.a); }
+            foreach (var b in batches) { float d = Mathf.Sqrt(b.b.SqrDistance(eye)); if (d > b.cull * zoom || d > far) continue; var rp = new RenderParams(b.mat) { shadowCastingMode = b.shadow && d < 95 ? ShadowCastingMode.On : ShadowCastingMode.Off, receiveShadows = true, worldBounds = b.b }; if (d > b.cull * wide) { if (!lens) continue; rp.camera = lens; } Graphics.RenderMeshInstanced(rp, b.m, 0, b.a); }
             at = Inside(x, y); if (at != null) Shader.SetGlobalVector("_S20In", new Vector4((float)at.x, -(float)at.y, (float)at.w / 2 + .1f, (float)at.d / 2 + .1f)); Shader.SetGlobalVector("_S20InR", at == null ? Vector4.zero : new Vector4((float)Math.Cos(at.rot), (float)Math.Sin(at.rot), 1, 0));
         }
         public void Dispose() { UnityEngine.Object.Destroy(root.gameObject); UnityEngine.Object.Destroy(ground.color); UnityEngine.Object.Destroy(ground.weight); UnityEngine.Object.Destroy(tuft); UnityEngine.Object.Destroy(tuftMat); foreach (var m in own) UnityEngine.Object.Destroy(m); }

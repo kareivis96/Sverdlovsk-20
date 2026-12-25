@@ -8,7 +8,7 @@ namespace S20.Sim.Net
     public static class Net
     {
         /// <summary>Меняется вместе с форматом сообщений или правилами: старый клиент к новому серверу не подключится.</summary>
-        public const int VERSION = 1, PORT = 7979, SEATS = 6, NICK_MIN = 2, NICK_MAX = 16;
+        public const int VERSION = 2, PORT = 7979, SEATS = 6, NICK_MIN = 2, NICK_MAX = 16;
         /// <summary>Снимок мира уходит раз в столько тактов. Чужие фигуры показываются с отставанием LAG секунд, чтобы потерянный снимок не дёргал картинку.</summary>
         public const int SNAP_EVERY = 2; public const double LAG = 0.1, BACK_MAX = 0.4;
         /// <summary>Больше этого в один пакет UDP не кладём: дальше его начнут резать на части.</summary>
@@ -30,7 +30,7 @@ namespace S20.Sim.Net
         public static ulong Print(MapData m)
         {
             ulong h = 14695981039346656037; void N(double v) { long q = (long)Math.Floor(v * 200 + 0.5); unchecked { for (int i = 0; i < 64; i += 16) h = (h ^ (ushort)(q >> i)) * 1099511628211; } } void S(string s) { if (s != null) foreach (char c in s) unchecked { h = (h ^ c) * 1099511628211; } }
-            S(m.kind); S(m.weather); S(m.infected); N(m.size); N(m.start.x); N(m.start.y); foreach (var p in m.props) { S(p.t); N(p.x); N(p.y); N(p.s); } foreach (var w in m.walls) { N(w.x); N(w.y); N(w.len); N(w.y0); N(w.h); }
+            S(m.kind); S(m.infected); // погоды здесь нет: её меняют на ходу, и сервер присылает её отдельно N(m.size); N(m.start.x); N(m.start.y); foreach (var p in m.props) { S(p.t); N(p.x); N(p.y); N(p.s); } foreach (var w in m.walls) { N(w.x); N(w.y); N(w.len); N(w.y0); N(w.h); }
             foreach (var c in m.conts) { S(c.type); N(c.x); N(c.y); } foreach (var s in m.spawns) { S(s.type); N(s.x); N(s.y); } if (m.exits != null) foreach (var e in m.exits) { S(e.area); S(e.rule); N(e.x); N(e.y); } if (m.anoms != null) foreach (var a in m.anoms) { S(a.kind); N(a.x); N(a.y); }
             return h;
         }
@@ -50,23 +50,24 @@ namespace S20.Sim.Net
     /// <summary>Ввод игрока за один такт. Клиент двигает по нему себя сразу, сервер повторяет тот же шаг у себя.</summary>
     public struct Inp
     {
-        public uint seq; public float yaw, pitch, view; public sbyte mx, my, lean; public byte keys, act;
-        public const int SIZE = 17, ROLL = 1, RELOAD = 2, CANCEL = 3, SLOT = 4, QUICK = 10;
-        public static Inp From(PlayerInput i, uint seq, int act, double view)
+        public uint seq; public float yaw, pitch, view; public sbyte mx, my, lean; public byte keys, act; /// <summary>Через сколько двухсотых секунды после view этот шаг сделает сервер, по оценке клиента.</summary>
+        public byte lead;
+        public const int SIZE = 18, RELOAD = 2, CANCEL = 3, SLOT = 4, QUICK = 10;
+        public static Inp From(PlayerInput i, uint seq, int act, double view, double lead)
         {
             sbyte C(double v) => (sbyte)Math.Round(U.Clamp(v, -1, 1) * 100);
-            return new Inp { seq = seq, yaw = (float)i.yaw, pitch = (float)U.Clamp(i.pitch, -1.5, 1.5), view = (float)view, mx = C(i.mx), my = C(i.my), lean = C(i.lean), act = (byte)act, keys = (byte)((i.sprint ? 1 : 0) | (i.fire ? 2 : 0) | (i.aim ? 4 : 0) | (i.jump ? 8 : 0) | (i.crouch ? 16 : 0)) };
+            return new Inp { seq = seq, yaw = (float)i.yaw, pitch = (float)U.Clamp(i.pitch, -1.5, 1.5), view = (float)view, lead = (byte)U.Clamp(Math.Round(lead * 200), 0, 70), mx = C(i.mx), my = C(i.my), lean = C(i.lean), act = (byte)act, keys = (byte)((i.sprint ? 1 : 0) | (i.fire ? 2 : 0) | (i.aim ? 4 : 0) | (i.jump ? 8 : 0) | (i.crouch ? 16 : 0)) };
         }
         public void To(PlayerInput i) { i.yaw = yaw; i.pitch = U.Clamp(pitch, -1.5, 1.5); i.mx = U.Clamp(mx / 100.0, -1, 1); i.my = U.Clamp(my / 100.0, -1, 1); i.lean = U.Clamp(lean / 100.0, -1, 1); i.sprint = (keys & 1) != 0; i.fire = (keys & 2) != 0; i.aim = (keys & 4) != 0; i.jump = (keys & 8) != 0; i.crouch = (keys & 16) != 0; }
-        public void Write(Wr w) => w.F32(yaw).F32(pitch).F32(view).U8(mx & 255).U8(my & 255).U8(lean & 255).U8(keys).U8(act);
-        public static Inp Read(Rd r, uint seq) => new Inp { seq = seq, yaw = (float)r.F32(), pitch = (float)r.F32(), view = (float)r.F32(), mx = (sbyte)r.U8(), my = (sbyte)r.U8(), lean = (sbyte)r.U8(), keys = (byte)r.U8(), act = (byte)r.U8() };
+        public void Write(Wr w) => w.F32(yaw).F32(pitch).F32(view).U8(mx & 255).U8(my & 255).U8(lean & 255).U8(keys).U8(act).U8(lead);
+        public static Inp Read(Rd r, uint seq) => new Inp { seq = seq, yaw = (float)r.F32(), pitch = (float)r.F32(), view = (float)r.F32(), mx = (sbyte)r.U8(), my = (sbyte)r.U8(), lean = (sbyte)r.U8(), keys = (byte)r.U8(), act = (byte)r.U8(), lead = (byte)r.U8() };
         /// <summary>Один шаг игрока. Вызывается одинаково на сервере и у клиента, иначе их картины разойдутся.</summary>
         internal static void Step(Room room, Player pl, in Inp i, double dt)
         {
-            i.To(pl.input); if (i.act == ROLL) Rules.Act(room, pl, "roll", null, 0); else if (i.act == RELOAD) Rules.Act(room, pl, "reload", null, 0); else if (i.act == CANCEL) Rules.Act(room, pl, "cancel", null, 0);
+            i.To(pl.input); pl.view = i.view; pl.lead = Math.Min(70, (int)i.lead) / 200.0; if (i.act == RELOAD) Rules.Act(room, pl, "reload", null, 0); else if (i.act == CANCEL) Rules.Act(room, pl, "cancel", null, 0);
             else if (i.act >= SLOT && i.act < SLOT + 3) Rules.Act(room, pl, "slot", Net.Slot(i.act - SLOT), 0); else if (i.act >= QUICK && i.act < QUICK + Profile.QUICK_MAX) Rules.Act(room, pl, "quick", null, i.act - QUICK); room.StepPlayer(pl, dt);
         }
-        public static int Code(string a, string slot, int i) => a == "roll" ? ROLL : a == "reload" ? RELOAD : a == "cancel" ? CANCEL : a == "slot" ? SLOT + Net.Slot(slot) : a == "quick" ? QUICK + i : 0;
+        public static int Code(string a, string slot, int i) => a == "reload" ? RELOAD : a == "cancel" ? CANCEL : a == "slot" ? SLOT + Net.Slot(slot) : a == "quick" ? QUICK + i : 0;
     }
 
     /// <summary>Всё состояние игрока, которое клиент считает сам, не дожидаясь ответа. Сервер возвращает своё, и при расхождении клиент начинает с него.</summary>
@@ -75,18 +76,20 @@ namespace S20.Sim.Net
         const int N = 21;
         /// <summary>Допуски: меньшее расхождение даёт округление при пересылке.</summary>
         static readonly double[] TOL = { .004, .004, .004, .03, .03, .03, .01, .01, .005, .012, .005, .05, .06, .005, .005, .0006, .005, .005, .005, .005, .04 };
+        /// <summary>Рядом с другим игроком допуски шире: чужое место приходит округлённым до сантиметра, и толчок у клиента выходит чуть другим.</summary>
+        static readonly double[] TOL_NEAR = { .035, .035, .035, .8, .8, .3, .2, .01, .02, .012, .1, .5, .3, .05, .005, .002, .005, .005, .005, .005, .8 }; bool near;
         readonly double[] v = new double[N]; int flags; uint shots;
-        double ct, cT, x0, y0, z0, x1, y1, top, dx, dy, ex, ey; double rt, rT, rx, ry, lt, lT, ut, uT; int ammo, use; string uid; readonly int[] mag = new int[2], mid = new int[2];
-        const int AIR = 1, HELD = 2, QUEUED = 4, JUMPED = 8, HOP = 16, SPRINT = 32, OVER = 64, CLIMB = 128, ROLL = 256, RELOAD = 512, USE = 1024, ACTIVE = 2048;
+        double ct, cT, x0, y0, z0, x1, y1, top, dx, dy, ex, ey; double lt, lT, ut, uT; int ammo, use; string uid; readonly int[] mag = new int[2], mid = new int[2];
+        const int AIR = 1, HELD = 2, QUEUED = 4, JUMPED = 8, HOP = 16, SPRINT = 32, OVER = 64, CLIMB = 128, RELOAD = 512, USE = 1024, ACTIVE = 2048;
         public double X => v[0]; public double Y => v[1]; public double Z => v[2];
 
         public static Pred Of(Player p)
         {
-            var o = new Pred(); var v = o.v; double T(double t) => Math.Max(-1, t);
+            var o = new Pred { near = p.touch > 0 }; var v = o.v; double T(double t) => Math.Max(-1, t);
             v[0] = p.x; v[1] = p.y; v[2] = p.z; v[3] = p.vx; v[4] = p.vy; v[5] = p.vz; v[6] = p.face; v[7] = p.crouch; v[8] = p.lean; v[9] = p.ads; v[10] = T(p.low); v[11] = p.stepT; v[12] = p.stam; v[13] = T(p.stamWait); v[14] = T(p.cd); v[15] = p.bloom; v[16] = T(p.dryT); v[17] = p.slow; v[18] = T(p.strike); v[19] = Math.Min(9, p.fireT); v[20] = p.speed;
             o.shots = p.shots; o.flags = (p.air ? AIR : 0) | (p.held ? HELD : 0) | (p.queued ? QUEUED : 0) | (p.jumped ? JUMPED : 0) | (p.hop ? HOP : 0) | (p.sprint ? SPRINT : 0) | Net.Slot(p.active) * ACTIVE;
             if (p.climb is { } c) { o.flags |= CLIMB | (c.over ? OVER : 0); o.ct = c.t; o.cT = c.T; o.x0 = c.x0; o.y0 = c.y0; o.z0 = c.z0; o.x1 = c.x1; o.y1 = c.y1; o.top = c.top; o.dx = c.dx; o.dy = c.dy; o.ex = c.ex; o.ey = c.ey; }
-            if (p.roll is { } r) { o.flags |= ROLL; o.rt = r.t; o.rT = r.T; o.rx = r.dx; o.ry = r.dy; } if (p.reload is { } l) { o.flags |= RELOAD; o.lt = l.t; o.lT = l.total; o.ammo = Net.Item(l.ammo); } if (p.use is { } u) { o.flags |= USE; o.ut = u.t; o.uT = u.total; o.use = Net.Item(u.id); o.uid = u.it?.uid; }
+            if (p.reload is { } l) { o.flags |= RELOAD; o.lt = l.t; o.lT = l.total; o.ammo = Net.Item(l.ammo); } if (p.use is { } u) { o.flags |= USE; o.ut = u.t; o.uT = u.total; o.use = Net.Item(u.id); o.uid = u.it?.uid; }
             for (int i = 0; i < 2; i++) { var it = p.p.equip[i == 0 ? "w1" : "w2"]; o.mag[i] = it?.mag ?? 0; o.mid[i] = it != null && it.mag > 0 ? Net.Item(it.magId) : 0xffff; }
             return o;
         }
@@ -94,7 +97,7 @@ namespace S20.Sim.Net
         {
             p.x = v[0]; p.y = v[1]; p.z = v[2]; p.vx = v[3]; p.vy = v[4]; p.vz = v[5]; p.face = v[6]; p.crouch = v[7]; p.lean = v[8]; p.ads = v[9]; p.low = v[10]; p.stepT = v[11]; p.stam = v[12]; p.stamWait = v[13]; p.cd = v[14]; p.bloom = v[15]; p.dryT = v[16]; p.slow = v[17]; p.strike = v[18]; p.fireT = v[19]; p.speed = v[20];
             bool F(int k) => (flags & k) != 0; p.shots = shots; p.air = F(AIR); p.held = F(HELD); p.queued = F(QUEUED); p.jumped = F(JUMPED); p.hop = F(HOP); p.sprint = F(SPRINT); p.active = Net.Slot(flags / ACTIVE & 3);
-            p.climb = F(CLIMB) ? new ClimbState { t = ct, T = cT, x0 = x0, y0 = y0, z0 = z0, x1 = x1, y1 = y1, top = top, dx = dx, dy = dy, ex = ex, ey = ey, over = F(OVER) } : null; p.roll = F(ROLL) ? new RollState { t = rt, T = rT, dx = rx, dy = ry } : null;
+            p.climb = F(CLIMB) ? new ClimbState { t = ct, T = cT, x0 = x0, y0 = y0, z0 = z0, x1 = x1, y1 = y1, top = top, dx = dx, dy = dy, ex = ex, ey = ey, over = F(OVER) } : null;
             p.reload = F(RELOAD) ? new ReloadState { t = lt, total = lT, ammo = Net.Item(ammo) } : null; if (!F(USE)) p.use = null; else { string id = Net.Item(use); if (p.use == null || p.use.id != id) p.use = new UseState { id = id, it = Find(p, uid) }; p.use.t = ut; p.use.total = uT; }
             for (int i = 0; i < 2; i++) { var it = p.p.equip[i == 0 ? "w1" : "w2"]; if (it == null) continue; it.mag = mag[i]; if (mag[i] > 0) it.magId = Net.Item(mid[i]); }
         }
@@ -102,8 +105,8 @@ namespace S20.Sim.Net
         /// <summary>Сошлось ли с тем, что получилось у клиента.</summary>
         public bool Same(Pred o)
         {
-            if (flags != o.flags || shots != o.shots) return false; for (int i = 0; i < N; i++) if (Math.Abs(i == 6 ? U.AngDiff(v[i], o.v[i]) : v[i] - o.v[i]) > TOL[i]) return false; bool Near(double a, double b, double e = .005) => Math.Abs(a - b) <= e;
-            if ((flags & CLIMB) != 0 && !(Near(ct, o.ct) && Near(cT, o.cT) && Near(x1, o.x1) && Near(y1, o.y1))) return false; if ((flags & ROLL) != 0 && !(Near(rt, o.rt) && Near(rx, o.rx) && Near(ry, o.ry))) return false;
+            if (flags != o.flags || shots != o.shots) return false; var tol = near || o.near ? TOL_NEAR : TOL; for (int i = 0; i < N; i++) if (Math.Abs(i == 6 ? U.AngDiff(v[i], o.v[i]) : v[i] - o.v[i]) > tol[i]) return false; bool Near(double a, double b, double e = .005) => Math.Abs(a - b) <= e;
+            if ((flags & CLIMB) != 0 && !(Near(ct, o.ct) && Near(cT, o.cT) && Near(x1, o.x1) && Near(y1, o.y1))) return false;
             if ((flags & RELOAD) != 0 && !(Near(lt, o.lt) && ammo == o.ammo)) return false; if ((flags & USE) != 0 && !(Near(ut, o.ut) && use == o.use)) return false; for (int i = 0; i < 2; i++) if (mag[i] != o.mag[i] || mid[i] != o.mid[i]) return false; return true;
         }
         /// <summary>В чём расхождение. Нужно проверкам.</summary>
@@ -114,13 +117,13 @@ namespace S20.Sim.Net
         }
         public void Write(Wr w)
         {
-            w.U16(flags).U32(shots); foreach (double q in v) w.F32(q); if ((flags & CLIMB) != 0) foreach (double q in new[] { ct, cT, x0, y0, z0, x1, y1, top, dx, dy, ex, ey }) w.F32(q); if ((flags & ROLL) != 0) w.F32(rt).F32(rT).F32(rx).F32(ry);
+            w.U16(flags).U32(shots); foreach (double q in v) w.F32(q); if ((flags & CLIMB) != 0) foreach (double q in new[] { ct, cT, x0, y0, z0, x1, y1, top, dx, dy, ex, ey }) w.F32(q);
             if ((flags & RELOAD) != 0) w.F32(lt).F32(lT).U16(ammo); if ((flags & USE) != 0) w.F32(ut).F32(uT).U16(use).Str(uid); for (int i = 0; i < 2; i++) w.U16(mag[i]).U16(mid[i]);
         }
         public static Pred Read(Rd r)
         {
             var o = new Pred { flags = r.U16(), shots = r.U32() }; for (int i = 0; i < N; i++) o.v[i] = r.F32(); if ((o.flags & CLIMB) != 0) { o.ct = r.F32(); o.cT = r.F32(); o.x0 = r.F32(); o.y0 = r.F32(); o.z0 = r.F32(); o.x1 = r.F32(); o.y1 = r.F32(); o.top = r.F32(); o.dx = r.F32(); o.dy = r.F32(); o.ex = r.F32(); o.ey = r.F32(); }
-            if ((o.flags & ROLL) != 0) { o.rt = r.F32(); o.rT = r.F32(); o.rx = r.F32(); o.ry = r.F32(); } if ((o.flags & RELOAD) != 0) { o.lt = r.F32(); o.lT = r.F32(); o.ammo = r.U16(); } if ((o.flags & USE) != 0) { o.ut = r.F32(); o.uT = r.F32(); o.use = r.U16(); o.uid = r.Str(64); }
+            if ((o.flags & RELOAD) != 0) { o.lt = r.F32(); o.lT = r.F32(); o.ammo = r.U16(); } if ((o.flags & USE) != 0) { o.ut = r.F32(); o.uT = r.F32(); o.use = r.U16(); o.uid = r.Str(64); }
             for (int i = 0; i < 2; i++) { o.mag[i] = r.U16(); o.mid[i] = r.U16(); } return o;
         }
     }
@@ -145,16 +148,16 @@ namespace S20.Sim.Net
     /// <summary>Другой игрок в снимке мира.</summary>
     public struct ManRec
     {
-        public int num, flags; public double x, y, z, yaw, face, pitch, crouch, lean, vx, vy, hp; public const int SIZE = 19;
-        public const int SPRINT = 1, AIR = 2, ROLL = 4, CLIMB = 8, RELOAD = 16, USE = 32, AIM = 64, DEAD = 128, ACTIVE = 256;
-        public static ManRec Of(Player p) => new ManRec { num = p.num, x = p.x, y = p.y, z = p.z, yaw = p.yaw, face = p.face, pitch = p.pitch, crouch = p.crouch, lean = p.lean, vx = p.vx, vy = p.vy, hp = p.hp, flags = (p.sprint ? SPRINT : 0) | (p.air ? AIR : 0) | (p.roll != null ? ROLL : 0) | (p.climb != null ? CLIMB : 0) | (p.reload != null ? RELOAD : 0) | (p.use != null ? USE : 0) | (p.ads > 0.5 ? AIM : 0) | (p.dead ? DEAD : 0) | Net.Slot(p.active) * ACTIVE };
+        public int num, flags; public double x, y, z, yaw, face, pitch, crouch, lean, vx, vy, hp; public const int SIZE = 21;
+        public const int SPRINT = 1, AIR = 2, CLIMB = 8, RELOAD = 16, USE = 32, AIM = 64, DEAD = 128, ACTIVE = 256;
+        public static ManRec Of(Player p) => new ManRec { num = p.num, x = p.x, y = p.y, z = p.z, yaw = p.yaw, face = p.face, pitch = p.pitch, crouch = p.crouch, lean = p.lean, vx = p.vx, vy = p.vy, hp = p.hp, flags = (p.sprint ? SPRINT : 0) | (p.air ? AIR : 0) | (p.climb != null ? CLIMB : 0) | (p.reload != null ? RELOAD : 0) | (p.use != null ? USE : 0) | (p.ads > 0.5 ? AIM : 0) | (p.dead ? DEAD : 0) | Net.Slot(p.active) * ACTIVE };
         public void Write(Wr w)
         {
-            int C(double v) => (int)U.Clamp(Math.Floor(v * 100 + 0.5), 0, 65535); w.U8(num).U16(C(x)).U16(C(y)).U16(C(z + 100)).U16(Net.A16(yaw)).U16(Net.A16(face)).U8(Net.B8(pitch, 80)).U8((int)(U.Clamp(crouch, 0, 1) * 255)).U8(Net.B8(lean, 250)).U8(Net.B8(vx, 10)).U8(Net.B8(vy, 10)).U16(flags).U8((int)Math.Ceiling(U.Clamp(hp, 0, 100)));
+            int C(double v) => (int)U.Clamp(Math.Floor(v * 100 + 0.5), 0, 65535); w.U8(num).U16(C(x)).U16(C(y)).U16(C(z + 100)).U16(Net.A16(yaw)).U16(Net.A16(face)).U8(Net.B8(pitch, 80)).U8((int)(U.Clamp(crouch, 0, 1) * 255)).U8(Net.B8(lean, 250)).U16(C(vx + 100)).U16(C(vy + 100)).U16(flags).U8((int)Math.Ceiling(U.Clamp(hp, 0, 100)));
         }
         public static ManRec Read(Rd r)
         {
-            var o = new ManRec { num = r.U8(), x = r.U16() / 100.0, y = r.U16() / 100.0, z = r.U16() / 100.0 - 100, yaw = Net.Ang(r.U16()), face = Net.Ang(r.U16()), pitch = Net.S8(r.U8(), 80), crouch = r.U8() / 255.0, lean = Net.S8(r.U8(), 250), vx = Net.S8(r.U8(), 10), vy = Net.S8(r.U8(), 10), flags = r.U16(), hp = r.U8() }; return o;
+            var o = new ManRec { num = r.U8(), x = r.U16() / 100.0, y = r.U16() / 100.0, z = r.U16() / 100.0 - 100, yaw = Net.Ang(r.U16()), face = Net.Ang(r.U16()), pitch = Net.S8(r.U8(), 80), crouch = r.U8() / 255.0, lean = Net.S8(r.U8(), 250), vx = r.U16() / 100.0 - 100, vy = r.U16() / 100.0 - 100, flags = r.U16(), hp = r.U8() }; return o;
         }
     }
 

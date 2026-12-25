@@ -20,21 +20,21 @@ namespace S20.Sim
             n.yaw = s.face ?? r.F() * U.TAU; n.gunId = gunId; n.gun = gunId != null ? Data.items[gunId] : null; n.mag = n.gun?.mag ?? 0; n.kit = s.kit; n.home = new Pt(s.x, s.y); n.roam = s.roam; n.queue = s.queue; n.area = s.area;
             n.cd = r.F(); n.wait = r.Range(0, 5); n.think = r.F() * 0.2; n.special = r.Range(0, 3); n.cloak = d.cloak ? 0.08 : 1; n.hunt = s.hunt; n.pface = n.yaw; room.Drop(n); return n;
         }
-        static bool Hostile(Ent a, Ent b) => a.faction != b.faction;
+        static bool Hostile(Ent a, Ent b) => a.faction != b.faction && !(b is Player p && (p.cheat & Cheat.Ghost) != 0);
 
         /// <summary>Шум будит спящих и зовёт к источнику.</summary>
         public static void HearNoise(Room room, double x, double y, double R, Ent src)
         {
             foreach (var n in room.npcs)
             {
-                if (n.dead || n.target != null || n.faction == src.faction) continue;
+                if (n.dead || n.target != null || !Hostile(n, src)) continue;
                 if (U.Dist(n.x, n.y, x, y) < R) { n.state = "alert"; double a = room.rng.F() * U.TAU, k = room.rng.Range(0, 5); n.dest = new Pt(x + Math.Cos(a) * k, y + Math.Sin(a) * k); n.path = null; n.alertT = 9; }
             }
         }
         /// <summary>Шаги слышат только рядом и только те, кто ещё спокоен: они оборачиваются и идут проверить.</summary>
         public static void HearSteps(Room room, Player p, double R)
         {
-            foreach (var n in room.npcs) { if (n.dead || n.target != null || n.state == "alert" || n.queue || U.Dist(n, p) > R || !room.rng.Chance(0.5)) continue; n.state = "alert"; n.dest = new Pt(p.x + room.rng.Range(-2, 2), p.y + room.rng.Range(-2, 2)); n.path = null; n.alertT = 6; }
+            foreach (var n in room.npcs) { if (n.dead || n.target != null || n.state == "alert" || n.queue || !Hostile(n, p) || U.Dist(n, p) > R || !room.rng.Chance(0.5)) continue; n.state = "alert"; n.dest = new Pt(p.x + room.rng.Range(-2, 2), p.y + room.rng.Range(-2, 2)); n.path = null; n.alertT = 6; }
         }
         public static void Hurt(Room room, Npc n, Hurt o)
         {
@@ -99,7 +99,7 @@ namespace S20.Sim
                 }
                 else { n.vis = false; n.aware = Math.Max(0, n.aware - 0.06); }
             }
-            if (n.target != null && (n.target.dead || n.target is Player { gone: true })) { n.target = null; n.state = "return"; n.path = null; }
+            if (n.target != null && (n.target.dead || n.target is Player { gone: true } || !Hostile(n, n.target))) { n.target = null; n.state = "return"; n.path = null; }
 
             if (n.target != null) { if (n.gun != null) FightGun(room, n, dt); else FightMelee(room, n, dt); }
             else if (n.state == "alert")

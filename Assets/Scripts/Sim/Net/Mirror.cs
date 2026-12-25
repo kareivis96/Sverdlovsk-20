@@ -21,13 +21,14 @@ namespace S20.Sim.Net
             }
             public bool At(double t, out Smp o)
             {
-                o = default; int n = s.Count; if (n == 0) return false; while (s.Count > 2 && s[1].t <= t) s.RemoveAt(0); n = s.Count; var a = s[0]; if (n == 1 || t <= a.t) { o = a; return true; } var b = s[1]; if (t >= b.t) { double k1 = Math.Min(0.12, t - b.t); o = b; o.x += b.vx * k1; o.y += b.vy * k1; return true; }
+                // Старое хранится ещё немного: по нему заново считаются шаги, которые поправил сервер
+                o = default; int n = s.Count, i = 0; if (n == 0) return false; while (i < n - 2 && s[i + 1].t <= t) i++; var a = s[i]; if (n == 1 || t <= a.t) { o = a; return true; } var b = s[i + 1]; if (t >= b.t) { double k1 = Math.Min(0.12, t - b.t); o = b; o.x += b.vx * k1; o.y += b.vy * k1; return true; }
                 double k = (t - a.t) / (b.t - a.t); if (U.Dist(a.x, a.y, b.x, b.y) > 6) k = 1; double L(double p, double q) => U.Lerp(p, q, k); o = a; o.x = L(a.x, b.x); o.y = L(a.y, b.y); o.z = L(a.z, b.z); o.yaw = a.yaw + U.AngDiff(a.yaw, b.yaw) * k; o.face = a.face + U.AngDiff(a.face, b.face) * k; o.pitch = L(a.pitch, b.pitch); o.crouch = L(a.crouch, b.crouch); o.lean = L(a.lean, b.lean); o.vx = L(a.vx, b.vx); o.vy = L(a.vy, b.vy); o.hp = L(a.hp, b.hp); o.cloak = L(a.cloak, b.cloak); return true;
             }
         }
         public readonly uint visit; public readonly Room room; public readonly Session ses; public Player me => ses.me; readonly RaidRoom raid;
         /// <summary>run: время на сервере идёт. now: который час сейчас на сервере. view: время, из которого показаны чужие фигуры.</summary>
-        public bool run, ready; public double now, view; double off; bool timed;
+        public bool run, ready; public double now, view; double off, lead = Net.LAG; bool timed;
         /// <summary>Сколько раз сервер поправил игрока и в чём было расхождение. Нужно проверкам и строке состояния.</summary>
         public int fixes; public string lastFix; public double drift;
         /// <summary>Растёт, когда сервер прислал в сумку, схрон или журнал не то, что игрок уже видит. Открытое окно тогда перерисовывается.</summary>
@@ -42,7 +43,9 @@ namespace S20.Sim.Net
         public Mirror(uint visit, Room room, string id, string nick)
         {
             this.visit = visit; this.room = room; raid = room as RaidRoom; room.mirror = true; room.players.Clear(); var p = new Profile(); ses = new Session { id = id, room = room, profile = p }; ses.me = room.AddPlayer(id, p); me.nick = nick; room.conts.Clear(); room.npcs.Clear(); room.events.Clear(); raid?.marks.Clear(); room.Apart();
+            room.seen = (Player o, double t, out Past s) => { s = default; if (!tracks.TryGetValue(o.id, out var k) || !k.At(t, out var q)) return false; s = new Past { x = q.x, y = q.y, z = q.z, crouch = q.crouch, vx = q.vx, vy = q.vy }; return true; };
         }
+
         Track Of(string id) { if (!tracks.TryGetValue(id, out var t)) tracks[id] = t = new Track(); return t; }
 
         /* ---------- Надёжные сообщения ---------- */
@@ -92,7 +95,7 @@ namespace S20.Sim.Net
                 case Part.Stash: p.stash = new Grid(p.stash.w, p.stash.h); SaveFormat.ReadGrid(p.stash, j["stash"]); break;
                 case Part.Stats: SaveFormat.ReadStats(p, j); break;
                 case Part.Self:
-                    int open = j.I("open", -1); me.open = open < 0 ? null : room.conts.Find(c => c.id == open); me.buffs.Clear(); foreach (var o in j["buffs"].arr) if (Data.items.TryGetValue(o.S("id") ?? "", out var d) && d.buff != null) me.buffs.Add(new Buff { id = d.id, buff = d.buff, t = o.N("t"), dur = d.dur });
+                    me.cheat = (Cheat)j.I("cheat"); int open = j.I("open", -1); me.open = open < 0 ? null : room.conts.Find(c => c.id == open); me.buffs.Clear(); foreach (var o in j["buffs"].arr) if (Data.items.TryGetValue(o.S("id") ?? "", out var d) && d.buff != null) me.buffs.Add(new Buff { id = d.id, buff = d.buff, t = o.N("t"), dur = d.dur });
                     if (raid != null) { raid.marks.Clear(); foreach (var o in j["marks"].arr) raid.marks.Add(new Mark { id = o.I("id"), quest = o.S("quest"), item = o.S("item"), area = o.S("area"), who = me.id, x = o.N("x"), y = o.N("y") }); } break;
             }
             if (use != null && me.use != null) { me.use.it = me.open?.grid.Find(use); foreach (var g in p.Bags()) me.use.it ??= g.Find(use); }
@@ -122,7 +125,7 @@ namespace S20.Sim.Net
             for (int i = 0, k = r.U8(); i < k; i++) { var m = ManRec.Read(r); if (byNum.TryGetValue(m.num, out var q) && q != me) Of(q.id).Add(new Smp { t = t, x = m.x, y = m.y, z = m.z, yaw = m.yaw, face = m.face, pitch = m.pitch, crouch = m.crouch, lean = m.lean, vx = m.vx, vy = m.vy, hp = m.hp, flags = m.flags }); }
             for (int i = 0, k = r.U8(); i < k; i++) { var m = NpcRec.Read(r); if (m.Index < room.npcs.Count) Of(room.npcs[m.Index].id).Add(new Smp { t = t, x = m.X, y = m.Y, yaw = m.Yaw, pitch = m.Pitch, crouch = m.Crouch, vx = m.Vx, vy = m.Vy, hp = m.Hp, cloak = m.Cloak, flags = m.Flags }); }
         }
-        void Flags(int f) { bool go = (f & 1) != 0; if (go && !run) timed = false; run = go; if (raid != null) raid.exitsOpen = (f & 2) != 0; }
+        void Flags(int f) { bool go = (f & 1) != 0; if (go && !run) timed = false; run = go; if (raid == null) return; raid.exitsOpen = (f & 2) != 0; raid.calm = (f & 4) != 0; int w = (f >> 3) - 1; if (w >= 0 && w < Dev.WEATHER.Length) raid.Weather(Dev.WEATHER[w]); }
         /// <summary>Разница часов. Самый быстрый пакет показывает её точнее всех, поэтому вверх она тянется быстро, вниз медленно.</summary>
         void Time(double t, double clock, bool hard) { double d = t - clock; if (hard || !timed || Math.Abs(d - off) > 0.5) { off = d; now = t; view = Math.Max(0, t - Net.LAG); timed = !hard; } else off += (d - off) * (d > off ? 0.2 : 0.02); }
         void Own(Rd r)
@@ -142,7 +145,7 @@ namespace S20.Sim.Net
         {
             if (!ready) return; double dt = TICK; if (run) { double t = clock + off; now = Math.Max(now, t); double to = now - Net.LAG; view = Math.Abs(to - view) > 0.5 ? to : Math.Max(view, view + dt + U.Clamp((to - view) * 0.08, -dt * 0.5, dt * 0.5)); }
             room.t = now; double k = Math.Exp(-dt * 9); me.ox *= k; me.oy *= k; me.oz *= k;
-            if (run && !me.dead && !me.gone && !Stalled) { var i = Inp.From(me.input, ++seq, act, Math.Max(0, view)); double yaw = me.input.yaw, pitch = me.input.pitch; Room.Prev(me); Inp.Step(room, me, i, dt); inputs[seq % RING] = i; states[seq % RING] = Pred.Of(me); me.input.yaw = yaw; me.input.pitch = pitch; } else { Room.Prev(me); me.hurtT += dt; }
+            if (run && !me.dead && !me.gone && !Stalled) { lead += (Net.LAG + Ahead * TICK - lead) * 0.05; var i = Inp.From(me.input, ++seq, act, Math.Max(0, view), lead); double yaw = me.input.yaw, pitch = me.input.pitch; Room.Prev(me); Inp.Step(room, me, i, dt); inputs[seq % RING] = i; states[seq % RING] = Pred.Of(me); me.input.yaw = yaw; me.input.pitch = pitch; } else { Room.Prev(me); me.hurtT += dt; }
             foreach (var n in room.npcs) Move(n, dt); foreach (var q in room.players.Values) if (q != me) Move(q, dt);
             for (int i = 0; i < later.Count; i++) if (later[i].t <= view + 1e-6) { var e = later[i].e; later.RemoveAt(i--); Take(e); }
             if (run) room.StepBullets(dt); if (raid != null) { raid.Sense(me); if (me.exit != null) { me.exit.on = exitOn && me.exit.block == null; me.exit.t = exitOn ? exitT : 0; } }

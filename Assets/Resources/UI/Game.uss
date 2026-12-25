@@ -26,7 +26,7 @@ Label { margin: 0; padding: 0; color: #ece7d8; }
 .right { position: absolute; right: 16px; top: 14px; width: 210px; }
 .mini { width: 210px; height: 210px; border-width: 5px; border-color: #e7e1cf; border-radius: 3px; background-color: #ece3c8; }
 .mini-in { width: 200px; height: 200px; overflow: hidden; }
-.me { position: absolute; width: 22px; height: 22px; translate: -50% -50%; -unity-background-image-tint-color: #b5341c; background-size: contain; }
+.ptr { width: 28px; height: 28px; } .ptr > * { left: 14px; top: 14px; }
 .timer { flex-direction: row; justify-content: space-between; align-items: center; background-color: rgba(38, 51, 45, .88); padding: 4px 10px 3px; margin-top: 7px; border-radius: 2px; }
 .timer Label { font-size: 18px; } .timer .v { font-size: 27px; flex-shrink: 0; }
 .timer.bad { background-color: #a63a20; }
@@ -54,7 +54,7 @@ Label { margin: 0; padding: 0; color: #ece7d8; }
 .prog { width: 240px; align-items: center; } .prog Label { font-size: 18px; } .prog .pb { width: 240px; height: 7px; background-color: rgba(18, 24, 21, .8); margin-top: 3px; } .pb > VisualElement { height: 100%; background-color: #e7e1cf; } .prog .row { margin-top: 6px; } .prog .row Label { font-size: 15px; } .prog .row > Label { margin-left: 7px; }
 .egress { background-color: rgba(38, 51, 45, .94); padding: 12px 20px; align-items: center; border-radius: 3px; } .egress .plate { align-self: center; } .egress > Label { font-size: 20px; margin-top: 8px; } .egress .bad { color: #ffc0a8; } .egress .pb { width: 280px; height: 9px; background-color: #2d3b35; margin-top: 8px; } .egress .pb > VisualElement { background-color: #e9b35a; } .egress .row { margin-top: 8px; } .egress .row Label { font-size: 17px; } .egress .row .key { margin-right: 8px; }
 .arc { position: absolute; left: 50%; top: 50%; width: 400px; height: 400px; translate: -50% -50%; }
-.np { position: absolute; translate: -50% -100%; align-items: center; } .np Label { font-size: 19px; } .np .t { width: 80px; height: 7px; background-color: rgba(18, 24, 21, .88); border-width: 1px; border-color: rgba(0, 0, 0, .7); margin-top: 2px; } .np .t > VisualElement { height: 100%; background-color: #c74a2a; }
+.np { position: absolute; translate: -50% -100%; width: 64px; height: 5px; background-color: rgba(18, 24, 21, .8); border-width: 1px; border-color: rgba(0, 0, 0, .6); } .np > VisualElement { height: 100%; background-color: #d8492a; }
 .dn { position: absolute; translate: -50% -50%; font-size: 27px; color: #fff3d6; }
 .toasts { position: absolute; left: 0; right: 0; bottom: 150px; align-items: center; } .toast { flex-direction: row; align-items: center; background-color: #33433c; border-width: 1px; border-color: #64796f; padding: 9px 17px; border-radius: 3px; margin-top: 6px; } .toast .gl { width: 32px; height: 32px; margin-right: 13px; } .toast .h { font-size: 22px; } .toast Label { font-size: 16px; } .toast.bad { background-color: #7e2c17; border-color: #b4573b; }
 
@@ -133,3 +133,8 @@ Label { margin: 0; padding: 0; color: #ece7d8; }
 .field .unity-base-text-field__input:hover { border-color: #b9c3b5; } .field TextField:focus .unity-base-text-field__input { border-color: #e7e1cf; background-color: #33433c; } .field .unity-text-element { color: #ece7d8; padding: 0; margin: 0; }
 .crew { width: 400px; } .crew .sum { margin-top: 4px; } .crew .who2 { flex-direction: row; align-items: center; padding: 6px 0; border-bottom-width: 1px; border-color: #5d7268; } .crew .who2 .a { font-size: 19px; flex-grow: 1; } .crew .who2 .b { font-size: 15px; color: #b9c3b5; } .crew .who2.own .a { color: #a9dcea; } .crew .left { font-size: 26px; margin: 12px 0 4px; }
 .load .btn { align-self: center; margin-top: 26px; }
+
+/* ---------- Меню разработчика ---------- */
+.devline { position: absolute; left: 18px; bottom: 190px; font-size: 16px; color: #e7e1cf; white-space: pre; }
+.dev { width: 1060px; } .dev .opts { width: 900px; } .dev .col { align-self: center; } .dev .ctl .btn { margin-left: 8px; } .dev .ctl .val { width: auto; margin-right: 6px; } .dev .h3.sp { margin-top: 16px; } .dev .opts .tx .note { max-width: 560px; }
+.dev .field { margin-right: 4px; } .dev .field.seed TextField { width: 190px; } .foes { flex-direction: row; flex-wrap: wrap; margin-top: 8px; } .foes .ln { width: 440px; margin-right: 10px; } .foes .ln .nm { font-size: 17px; } .foes .btn { margin-left: 6px; }

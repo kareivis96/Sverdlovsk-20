@@ -3,7 +3,7 @@
 #define S20_FX_INCLUDED
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
-float4 _S20P, _S20Fog; float _S20Time;
+float4 _S20P, _S20Fog; float _S20Time, _S20Lens; // _S20Lens: у камеры оптики _m11 больше этого числа
 TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
 CBUFFER_START(UnityPerMaterial)
 float4 _Color; float _Open, _Soft;
@@ -15,7 +15,7 @@ struct VF { float4 cs : SV_POSITION; float4 c : COLOR; float4 uv : TEXCOORD0; fl
 /// Спрайт лицом к камере. a.xy — угол, a.z — размер в метрах, a.w — поворот.
 VF VertSprite(AF i)
 {
-    VF o; float c = cos(i.a.w), s = sin(i.a.w); float2 q = float2(i.a.x * c - i.a.y * s, i.a.x * s + i.a.y * c) * i.a.z * .5; float3 v = TransformWorldToView(i.p); v.xy += q;
+    VF o; float c = cos(i.a.w), s = sin(i.a.w); float2 q = float2(i.a.x * c - i.a.y * s, i.a.x * s + i.a.y * c) * i.a.z * .5; float3 v = TransformWorldToView(i.p); if (abs(UNITY_MATRIX_P._m11) > _S20Lens && -v.z < 1.8) q = 0; v.xy += q; // вспышка и дым у своего ствола не закрывают цель в оптике
     o.cs = TransformWViewToHClip(v); o.c = i.c; o.uv = float4(i.a.xy * .5 + .5, i.a.z, -v.z); o.w = i.p; return o;
 }
 half4 FragSprite(VF i) : SV_Target
@@ -27,7 +27,7 @@ half4 FragSprite(VF i) : SV_Target
 /// Лента между точками p и b.xyz. a.x — конец (0/1), a.y — сторона, a.z — ширина (меньше нуля: ровный цвет), a.w — яркость в конце.
 VF VertBeam(AF i)
 {
-    VF o; float3 A = TransformWorldToView(i.p), B = TransformWorldToView(i.b.xyz), v = lerp(A, B, i.a.x); float2 d = normalize(B.xy - A.xy + float2(1e-5, 0)); v.xy += float2(-d.y, d.x) * i.a.y * max(abs(i.a.z), -v.z * .0011); // вдали лента не тоньше пикселя
+    VF o; float3 A = TransformWorldToView(i.p), B = TransformWorldToView(i.b.xyz), v = lerp(A, B, i.a.x); float2 d = normalize(B.xy - A.xy + float2(1e-5, 0)); v.xy += float2(-d.y, d.x) * i.a.y * max(abs(i.a.z), -v.z * .00195 / abs(UNITY_MATRIX_P._m11)); // вдали лента не тоньше пикселя
     o.cs = TransformWViewToHClip(v); o.c = i.c; o.uv = float4(i.a.x, i.a.y, lerp(1, i.a.w, i.a.x), step(i.a.z, 0)); o.w = i.p; return o;
 }
 half4 FragBeam(VF i) : SV_Target

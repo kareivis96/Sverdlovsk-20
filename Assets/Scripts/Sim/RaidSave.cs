@@ -17,7 +17,7 @@ namespace S20.Sim
 
         public string Snapshot(Player me)
         {
-            var cl = me.climb; var w = new SaveFormat.W(); w.Open('{').Key("v").Num(SNAP).Key("seed").Num(map.seed).Key("map").Str(Print(map)).Key("t").Num(R(t)).Key("ids").Num(ids).Key("rng").Num(rng.State).Key("warned").Num(warned).Key("probeT").Num(R(probeT)).Key("hootT").Num(R(hootT)).Key("probe").Num(probe?.id ?? -1);
+            var cl = me.climb; var w = new SaveFormat.W(); w.Open('{').Key("v").Num(SNAP).Key("seed").Num(map.seed).Key("map").Str(Print(map)).Key("t").Num(R(t)).Key("ids").Num(ids).Key("rng").Num(rng.State).Key("warned").Num(warned).Key("probeT").Num(R(probeT)).Key("hootT").Num(R(hootT)).Key("probe").Num(probe?.id ?? -1).Key("opened").Num(exitsOpen ? 1 : 0).Key("weather").Str(map.weather);
             w.Key("profile").Raw(SaveFormat.ToJson(me.p));
             w.Key("me").Open('{').Key("x").Num(R(cl?.x0 ?? me.x)).Key("y").Num(R(cl?.y0 ?? me.y)).Key("z").Num(R(cl?.z0 ?? me.z)).Key("yaw").Num(R(me.yaw)).Key("pitch").Num(R(me.pitch)).Key("crouch").Num(R(me.crouch)).Key("hp").Num(R(me.hp)).Key("stam").Num(R(me.stam)).Key("burn").Num(R(me.burn)).Key("infect").Num(R(me.infect)).Key("active").Str(me.active).Key("area").Str(me.area?.key).Key("value").Num(R(me.entryValue)).Key("enterT").Num(R(me.enterT));
             if (me.heal != null) w.Key("healT").Num(R(me.heal.t)).Key("healR").Num(R(me.heal.rate));
@@ -53,7 +53,7 @@ namespace S20.Sim
         public static RaidRoom Restore(J j, Func<int, MapData> gen, string who, Profile p, out Player me)
         {
             me = null; var map = gen((int)j.N("seed")); if (Print(map) != j.S("map")) return null; var r = new RaidRoom(map); var m = j["me"];
-            r.t = j.N("t"); r.exitsOpen = r.t >= EXIT_OPEN; r.warned = j.I("warned"); r.probeT = j.N("probeT"); r.hootT = j.N("hootT");
+            r.t = j.N("t"); r.exitsOpen = r.t >= EXIT_OPEN || j.I("opened") != 0; if (j.S("weather") is { } sky && sky != map.weather) { map.weather = sky; r.sight = Sight(sky); } r.warned = j.I("warned"); r.probeT = j.N("probeT"); r.hootT = j.N("hootT");
             me = r.AddPlayer(who, p); me.x = me.px = m.N("x"); me.y = me.py = m.N("y"); me.z = me.pz = m.N("z"); me.yaw = me.face = me.pface = me.input.yaw = m.N("yaw"); me.pitch = me.input.pitch = m.N("pitch"); me.crouch = me.pcrouch = m.N("crouch"); me.input.crouch = me.crouch > 0.5; me.hp = Math.Min(100, m.N("hp")); me.stam = U.Clamp(m.N("stam"), 0, 100); me.burn = m.N("burn"); me.infect = m.N("infect"); me.entryValue = m.N("value"); me.enterT = m.N("enterT");
             string act = m.S("active"); if (act != null && p.equip.TryGetValue(act, out var held) && held != null) me.active = act; string ar = m.S("area"); me.area = map.areas.Find(a => a.key == ar);
             if (m.Has("healT")) me.heal = new HealState { t = m.N("healT"), rate = m.N("healR") }; foreach (var b in m["buffs"].arr) if (Data.items.TryGetValue(b.S("id") ?? "", out var d) && d.buff != null) me.buffs.Add(new Buff { id = d.id, buff = d.buff, t = b.N("t"), dur = d.dur });

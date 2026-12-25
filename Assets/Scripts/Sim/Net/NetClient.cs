@@ -28,6 +28,8 @@ namespace S20.Sim.Net
         sealed class Local : Rules { protected override void Save(Session s) { } protected override Res Travel(Session s, Cmd c) => null; }
         const double RETRY = 45, DIAL_GAP = 2; static readonly HashSet<string> HERE = new HashSet<string> { "move", "split", "unload", "drop", "fold", "bind", "sort", "trade", "charity", "bench", "quest.take", "quest.done", "quest.drop", "close" };
         readonly Func<ILink> dial; readonly string client; Task<ILink> calling; ILink link; readonly Rules rules = new Local(); double lostAt = -1, dialAt = -1; bool welcomed;
+        /// <summary>Сервер разрешает меню разработчика.</summary>
+        public bool dev;
         public Phase phase { get; private set; } = Phase.Dial; public string nick { get; private set; } public string id { get; private set; } public string why { get; private set; } string stamp = "";
         /// <summary>Комната, которую показывает клиент. Пока связь потеряна, остаётся прежняя.</summary>
         public Mirror world { get; private set; } public QueueInfo queue { get; private set; } = new QueueInfo(); public double Ping => link?.Ping ?? 0;
@@ -72,7 +74,7 @@ namespace S20.Sim.Net
         void Take(Msg k, byte[] body, double clock)
         {
             var r = new Rd(body); if (k == Msg.Refuse) { End(r.Str()); return; } if (k == Msg.Say) { string text = r.Str(); say(text, r.Bit()); return; }
-            if (k == Msg.Welcome) { id = r.Str(); nick = r.Str(); stamp = r.Str(); U.skew = 0; U.skew = r.F64() - U.Now(); welcomed = true; return; } if (!welcomed) return;
+            if (k == Msg.Welcome) { id = r.Str(); nick = r.Str(); stamp = r.Str(); U.skew = 0; U.skew = r.F64() - U.Now(); dev = r.Bit(); welcomed = true; return; } if (!welcomed) return;
             if (k == Msg.Result) { uint n = r.U32(); Result(n, Codec.Result(r)); return; }
             if (k == Msg.Queue) { Queue(r.Str(), clock); return; }
             if (k == Msg.Place)
@@ -107,7 +109,7 @@ namespace S20.Sim.Net
         public void Shown() { if (phase != Phase.Show) return; phase = Phase.Sync; var w = new Wr(); w.U32(visit).U64(print); link?.Send(Msg.Ready, w.Done()); }
         /// <summary>Такт игры, 60 раз в секунду.</summary>
         public void Tick(double clock) { if (phase != Phase.Play || world == null || link == null) return; int act = acts.Count > 0 ? acts.Dequeue() : 0; world.Tick(clock, act); link.Fast(world.Inputs()); }
-        /// <summary>Нажатие: рывок, перезарядка, смена оружия, быстрый слот, отмена. Уходит вместе с движением.</summary>
+        /// <summary>Нажатие: перезарядка, смена оружия, быстрый слот, отмена. Уходит вместе с движением.</summary>
         public void Act(string a, string slot = null, int i = 0) { int k = Inp.Code(a, slot, i); if (k > 0 && acts.Count < 4) acts.Enqueue(k); }
         /// <summary>Команда с немедленным откликом: клиент выполняет её у себя, сервер повторяет. Если сервер откажет, вернётся его состояние.</summary>
         public Res Do(Cmd c)
