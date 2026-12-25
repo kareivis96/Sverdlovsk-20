@@ -18,7 +18,7 @@
 
 Игра появится в `Build\Sverdlovsk-20`. Другую папку задаёт ключ `-to`, например `-to Build\Test`. Перед сборкой в ту же папку закройте игру.
 
-Сборка заново создаёт `Look.asset`, `Main.unity` и `Pipeline.asset`, поэтому git покажет в них изменения. Если вы их не правили, верните как было:
+Сборка заново записывает `Look.asset`, `Main.unity` и `Pipeline.asset`, и git может показать в них изменения. Если вы их не правили, верните как было:
 
 ```powershell
 git checkout -- Assets/Resources/Look.asset Assets/Resources/Look.asset.meta Assets/Scenes/Main.unity Assets/Settings/Pipeline.asset
