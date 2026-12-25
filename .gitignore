@@ -1,51 +1,81 @@
-# Unity generated folders
+# ---------- Unity: создаётся редактором, в репозитории не нужно ----------
 /[Ll]ibrary/
 /[Tt]emp/
 /[Oo]bj/
-/[Bb]uild/
-/[Bb]uilds/
 /[Ll]ogs/
 /[Uu]ser[Ss]ettings/
 /[Mm]emoryCaptures/
 /[Rr]ecordings/
+/.utmp/
 
-# IDE
+# Временные сцены, которые остаются после тестов
+/Assets/InitTestScene*.unity
+/Assets/InitTestScene*.unity.meta
+
+# Файлы проекта для IDE: Unity пишет их в корень заново
+/*.csproj
+/*.sln
+/*.slnx
+/*.unityproj
+/.vsconfig
+
+# Отчёты о падениях
+sysinfo.txt
+mono_crash.*
+
+# ---------- Сборки: клиент и сервер лежат в Build ----------
+/[Bb]uild/
+/[Bb]uilds/
+*_BackUpThisFolder_ButDontShipItWithYourGame/
+*_BurstDebugInformation_DoNotShip/
+*.apk
+*.aab
+*.app
+*.unitypackage
+
+# ---------- Сервер на .NET ----------
+/Server/**/bin/
+/Server/**/obj/
+# Игроки, если сервер запускали прямо из исходников
+/Server/**/saves/
+/saves/
+/backup/
+
+# ---------- Настройки и ключи одной машины ----------
+.env
+.env.*
+!.env.example
+docker-compose.override.yml
+*.pem
+*.pfx
+*.keystore
+.claude/settings.local.json
+
+# ---------- Редакторы кода ----------
 .vs/
 .idea/
 .vscode/
-*.csproj
-!/Server/**/*.csproj
-/Server/**/bin/
-/Server/**/obj/
-*.sln
 *.suo
 *.user
 *.userprefs
-*.pidb
-*.booproj
-*.svd
+*.DotSettings.user
 *.pdb
-*.mdb
-*.opendb
-*.VC.db
-
-# Unity meta files for ignored assets
-*.pidb.meta
 *.pdb.meta
+*.mdb
 *.mdb.meta
+*.swp
+*~
 
-# Crash reports
-sysinfo.txt
+# ---------- Скрипты из Tools ----------
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+venv/
 
-# Builds
-*.apk
-*.aab
-*.unitypackage
-*.app
-
-# OS
+# ---------- Система ----------
 .DS_Store
 Thumbs.db
-
-# Python
-__pycache__/
+[Dd]esktop.ini
+*.log
+*.tmp

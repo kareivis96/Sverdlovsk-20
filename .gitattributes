@@ -1,7 +1,33 @@
+# Текст хранится с концами строк LF, на Windows git сам отдаёт CRLF
+* text=auto
+
+*.cs     text diff=csharp
+*.shader text
+*.hlsl   text
+*.uss    text
+*.tss    text
+*.mjs    text
+*.py     text diff=python
+*.md     text
+*.json   text
+
+# Файлы Unity: редактор сам пишет LF на всех системах
+*.meta   text eol=lf
+*.unity  text eol=lf
+*.asset  text eol=lf
+*.asmdef text eol=lf
+
 # В Linux и Docker скрипт с концами строк Windows не запустится
-*.sh text eol=lf
-Server/deploy/* text eol=lf
+*.sh               text eol=lf
+*.bat              text eol=crlf
+Server/deploy/*    text eol=lf
 Server/deploy/*.bat text eol=crlf
-Server/Dockerfile text eol=lf
+Server/Dockerfile  text eol=lf
 docker-compose.yml text eol=lf
-.dockerignore text eol=lf
+.dockerignore      text eol=lf
+
+# Двоичные файлы: без сравнения и без правки концов строк
+*.bytes binary
+*.png   binary
+*.wav   binary
+*.ogg   binary
