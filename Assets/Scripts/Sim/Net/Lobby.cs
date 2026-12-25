@@ -31,7 +31,7 @@ namespace S20.Sim.Net
         sealed class Seat
         {
             public string id, nick, client, notice; public IPeer peer; public Session ses; public Place at; public bool here, queued; public double queuedAt; public int squad = 1; public uint visit;
-            public readonly Queue<Inp> inputs = new Queue<Inp>(); public uint got, ack, snap; public double credit, idle; public readonly string[] parts = new string[4]; public bool force, resync; public string stamp; public readonly List<(uint n, Res r)> results = new List<(uint, Res)>(); public readonly List<(NpcRec r, double t)> npcs = new List<(NpcRec, double)>(); public string queue;
+            public readonly Queue<Inp> inputs = new Queue<Inp>(); public uint got, ack, snap; public double credit, idle; public readonly string[] parts = new string[Net.PARTS]; public bool force, resync; public string stamp; public readonly List<(uint n, Res r)> results = new List<(uint, Res)>(); public readonly List<(NpcRec r, double t)> npcs = new List<(NpcRec, double)>(); public string queue;
             /// <summary>waiting: клиент ещё собирает карту. early: он ответил раньше, чем карта собралась на сервере.</summary>
             public bool waiting; public double asked; public (uint visit, ulong print)? early;
             public Player Me => ses.me; public bool Online => peer != null; public bool Alive => here && Me != null && !Me.dead && !Me.gone;
@@ -307,11 +307,11 @@ namespace S20.Sim.Net
             foreach (var id in p.crew.Keys.ToList()) if (!p.room.players.ContainsKey(id)) { p.crew.Remove(id); gone.Add(id); } if (fresh.Count == 0 && gone.Count == 0) return; string json = People(fresh, gone); All(p, Msg.Crew, s => Body(w => w.U32(s.visit).Str(json)));
         }
         static string People(IEnumerable<string> list, IEnumerable<string> gone) => Json(w => { w.Open('{').Key("list").Open('['); foreach (var q in list) w.Raw(q); w.Close(']').Key("gone").Open('['); foreach (var q in gone) w.Str(q); w.Close(']').Close('}'); });
-        static string Look(Player q) => Json(w => { w.Open('{').Key("id").Str(q.id).Key("num").Num(q.num).Key("nick").Str(q.nick).Key("squad").Num(q.squad).Key("on").Num(q.online ? 1 : 0); foreach (var s in Profile.SLOTS) w.Key(s).Str(q.p.equip[s]?.id); w.Close('}'); });
+        static string Look(Player q) => Json(w => { w.Open('{').Key("id").Str(q.id).Key("num").Num(q.num).Key("nick").Str(q.nick).Key("squad").Num(q.squad).Key("on").Num(q.online ? 1 : 0); foreach (var s in Profile.SLOTS) { var it = q.p.equip[s]; w.Key(s).Str(it?.id); if (it?.mods != null) { w.Key(s + "m"); SaveFormat.Write(w, it.mods); } } w.Close('}'); });
 
         static string PartKey(Seat s, Part k)
         {
-            var p = s.ses.profile; var me = s.Me; var w = new SaveFormat.W { uids = true, noMag = k == Part.Bags };
+            if (k == Part.Sets) return Mirror.Sets(s.ses.profile); var p = s.ses.profile; var me = s.Me; var w = new SaveFormat.W { uids = true, noMag = k == Part.Bags };
             if (k == Part.Bags) SaveFormat.Bags(w.Open('{'), p); else if (k == Part.Stash) { w.Open('{').Key("stash"); SaveFormat.Write(w, p.stash); } else if (k == Part.Stats) SaveFormat.Stats(w.Open('{'), p); else Self(w.Open('{'), s, false); return w.Close('}').ToString();
         }
         static string PartJson(Seat s, Part k) => k == Part.Bags ? Json(w => { SaveFormat.Bags(w.Open('{'), s.ses.profile); w.Close('}'); }) : k == Part.Self ? Json(w => { Self(w.Open('{'), s, true); w.Close('}'); }) : null;
@@ -323,14 +323,14 @@ namespace S20.Sim.Net
         /// <summary>Отправляет изменившиеся части профиля. all: клиент только что что-то сделал и мог угадать неверно, нужны все.</summary>
         void Parts(Seat s, bool all)
         {
-            for (int i = 0; i < 4; i++) { var k = (Part)i; if (k == Part.Stash && s.at != bar && !all) continue; string key = PartKey(s, k); if (key == s.parts[i] && !(all && (k != Part.Stash || s.at == bar))) continue; s.parts[i] = key; string json = PartJson(s, k) ?? key; s.peer.Send(Msg.Part, Body(w => w.U32(s.visit).U8((int)k).Str(json))); }
+            for (int i = 0; i < Net.PARTS; i++) { var k = (Part)i; if ((k == Part.Stash && !all || k == Part.Sets) && s.at != bar) continue; string key = PartKey(s, k); if (key == s.parts[i] && !(all && k != Part.Sets && (k != Part.Stash || s.at == bar))) continue; s.parts[i] = key; string json = PartJson(s, k) ?? key; s.peer.Send(Msg.Part, Body(w => w.U32(s.visit).U8((int)k).Str(json))); }
         }
         void Answer(Seat s) { foreach (var (n, r) in s.results) s.peer.Send(Msg.Result, Body(w => { w.U32(n); Codec.Write(w, r); })); s.results.Clear(); }
         /// <summary>Полное состояние комнаты для того, кто в неё вошёл.</summary>
         void Full(Seat s)
         {
             var p = s.at; Things(p); People(p); s.npcs.Clear(); s.snap = 0; s.force = false; var me = s.Me; string conts = Json(w => { w.Open('['); foreach (var c in p.room.conts) RaidRoom.Write(w, c); w.Close(']'); }), npcs = Npcs(p, 0), crew = People(p.crew.Values, new string[0]);
-            s.peer.Send(Msg.Full, Body(w => { w.U32(s.visit).F64(p.room.t).U8(Flags(p)).I32(p.probe).F64(me.enterT).Str(conts).Str(npcs).Str(crew); for (int i = 0; i < 4; i++) { string key = PartKey(s, (Part)i); s.parts[i] = key; w.Str(PartJson(s, (Part)i) ?? key); } w.F32(me.yaw).F32(me.pitch); Own(w, s); })); s.queue = null;
+            s.peer.Send(Msg.Full, Body(w => { w.U32(s.visit).F64(p.room.t).U8(Flags(p)).I32(p.probe).F64(me.enterT).Str(conts).Str(npcs).Str(crew); for (int i = 0; i < Net.PARTS; i++) { string key = PartKey(s, (Part)i); s.parts[i] = key; w.Str(PartJson(s, (Part)i) ?? key); } w.F32(me.yaw).F32(me.pitch); Own(w, s); })); s.queue = null;
         }
         /// <summary>Идёт ли время, открыты ли Окна, стоят ли враги, и номер погоды в старших битах: из меню разработчика её меняют на ходу.</summary>
         static int Flags(Place p) => (p.run ? 1 : 0) | (p.Raid is { } r ? (r.exitsOpen ? 2 : 0) | (r.calm ? 4 : 0) | Array.IndexOf(Dev.WEATHER, r.map.weather) + 1 << 3 : 0);

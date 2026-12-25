@@ -26,7 +26,7 @@ namespace S20.Sim.Net
         /// <summary>Dial: устанавливается связь. Load: собирается карта. Show: карта готова, клиент строит сцену. Sync: ждём состояние комнаты. Play: игра. Off: всё закончилось, причина в why.</summary>
         public enum Phase { Dial, Load, Show, Sync, Play, Off }
         sealed class Local : Rules { protected override void Save(Session s) { } protected override Res Travel(Session s, Cmd c) => null; }
-        const double RETRY = 45, DIAL_GAP = 2; static readonly HashSet<string> HERE = new HashSet<string> { "move", "split", "unload", "drop", "fold", "bind", "sort", "trade", "charity", "bench", "quest.take", "quest.done", "quest.drop", "close" };
+        const double RETRY = 45, DIAL_GAP = 2; static readonly HashSet<string> HERE = new HashSet<string> { "move", "split", "unload", "drop", "fold", "mod", "unmod", "bind", "sort", "trade", "charity", "bench", "quest.take", "quest.done", "quest.drop", "close" };
         readonly Func<ILink> dial; readonly string client; Task<ILink> calling; ILink link; readonly Rules rules = new Local(); double lostAt = -1, dialAt = -1; bool welcomed;
         /// <summary>Сервер разрешает меню разработчика.</summary>
         public bool dev;
@@ -36,7 +36,7 @@ namespace S20.Sim.Net
         /// <summary>Связь прервалась посреди игры, клиент пробует подключиться снова.</summary>
         public bool Lost => lostAt >= 0; public string kind { get; private set; }
         public Action<string, bool> say = (_, __) => { }; public Func<int, MapData> raidMap = MapGen.GenerateRaid;
-        uint visit; int seed; (string kind, int seed, MapData map) cache; Task<(MapData map, ulong print)> building; ulong print; uint sent, answered; readonly Dictionary<uint, Action<Res>> asks = new Dictionary<uint, Action<Res>>(); readonly HashSet<uint> own = new HashSet<uint>(); readonly List<(Action<Res> f, Res r)> done = new List<(Action<Res>, Res)>(); readonly string[] parts = new string[4]; readonly List<string> conts = new List<string>(); readonly Queue<int> acts = new Queue<int>();
+        uint visit; int seed; (string kind, int seed, MapData map) cache; Task<(MapData map, ulong print)> building; ulong print; uint sent, answered; readonly Dictionary<uint, Action<Res>> asks = new Dictionary<uint, Action<Res>>(); readonly HashSet<uint> own = new HashSet<uint>(); readonly List<(Action<Res> f, Res r)> done = new List<(Action<Res>, Res)>(); readonly string[] parts = new string[Net.PARTS]; readonly List<string> conts = new List<string>(); readonly Queue<int> acts = new Queue<int>();
 
         /// <summary>dial устанавливает связь и может ждать: вызывается в стороне от главного потока.</summary>
         public NetClient(string nick, string client, Func<ILink> dial) { this.nick = nick; this.client = client; this.dial = dial; }
@@ -66,7 +66,7 @@ namespace S20.Sim.Net
         {
             string text = link.Why; link.Close(); link = null; Forget(); building = null; if (id == null) { End(text ?? "Сервер не отвечает."); return; } if (!Lost) lostAt = clock; dialAt = clock + 0.3; if (clock - lostAt > RETRY) End("Связь с сервером потеряна.");
         }
-        void Forget() { asks.Clear(); own.Clear(); done.Clear(); conts.Clear(); acts.Clear(); Array.Clear(parts, 0, 4); answered = sent; queue = new QueueInfo(); }
+        void Forget() { asks.Clear(); own.Clear(); done.Clear(); conts.Clear(); acts.Clear(); Array.Clear(parts, 0, Net.PARTS); answered = sent; queue = new QueueInfo(); }
         void End(string text) { why = text; phase = Phase.Off; link?.Close(); link = null; Forget(); U.skew = 0; if (calling != null) { calling.ContinueWith(t => { if (!t.IsFaulted) t.Result?.Close(); }); calling = null; } }
         /// <summary>Игрок отключается сам.</summary>
         public void Quit() { if (phase == Phase.Off) return; link?.Send(Msg.Bye, new byte[0]); End(null); }
@@ -89,7 +89,7 @@ namespace S20.Sim.Net
                 case Msg.Fast: world.Snap(r, clock); break; case Msg.Events: world.Events(r); break; case Msg.Crew: world.Crew(r.Str()); break; case Msg.Npcs: world.Npcs(r.Str()); break; case Msg.State: world.Probe(r.I32()); break;
                 // Пока сервер не ответил на свои же команды, его состояние старше того, что игрок видит в сумке
                 case Msg.Conts: if (Waiting) conts.Add(r.Str()); else world.Conts(r.Str()); break;
-                case Msg.Part: { int i = r.U8(); if (i > 3) break; if (Waiting) parts[i] = r.Str(); else world.Section((Part)i, r.Str()); break; }
+                case Msg.Part: { int i = r.U8(); if (i >= Net.PARTS) break; if (Waiting) parts[i] = r.Str(); else world.Section((Part)i, r.Str()); break; }
             }
         }
         void Queue(string json, double clock)
@@ -100,7 +100,7 @@ namespace S20.Sim.Net
         void Result(uint n, Res r)
         {
             if (n > answered) answered = n; if (asks.TryGetValue(n, out var f)) { asks.Remove(n); if (f != null) done.Add((f, r)); } else if (own.Remove(n) && !r.ok && r.msg != null) say(r.msg, true); if (Waiting) return;
-            if (world != null && phase == Phase.Play) { foreach (var c in conts) world.Conts(c); for (int i = 0; i < 4; i++) if (parts[i] != null) world.Section((Part)i, parts[i]); } conts.Clear(); Array.Clear(parts, 0, 4);
+            if (world != null && phase == Phase.Play) { foreach (var c in conts) world.Conts(c); for (int i = 0; i < Net.PARTS; i++) if (parts[i] != null) world.Section((Part)i, parts[i]); } conts.Clear(); Array.Clear(parts, 0, Net.PARTS);
             var list = done.ToArray(); done.Clear(); foreach (var (g, q) in list) g(q);
         }
 

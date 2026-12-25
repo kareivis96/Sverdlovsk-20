@@ -79,6 +79,12 @@ namespace S20.Sim
                         return room.UseItem(me, it.id, it, g, c.from.c == "loot" ? loot : null) ? Res.Ok() : Res.Err("Сейчас не применить");
                     }
                 case "fold": { var r = p.Fold(c.from, loot); if (r.ok) Touch(); return Saved(r); }
+                case "mod":
+                case "unmod":
+                    {
+                        var at = c.t == "mod" ? c.to : c.from; var r = c.t == "mod" ? p.Attach(c.from, c.to, loot, !bar) : p.Detach(c.from, c.slot, loot, !bar);
+                        if (r.ok) { Touch(); if (at.c == "equip" && at.slot == me.active) { me.reload = null; me.cd = Math.Max(me.cd, 0.3); } Cleanup(room); } return Saved(r);
+                    }
                 case "dev": if (!dev) return Res.Err("Меню разработчика на этом сервере выключено"); if (c.a == "seed") break; return Saved(Dev.Run(room, s, c));
                 case "bind": if (c.i < 0 || c.i >= p.quick.Length) return Res.Err("Нет такого слота"); p.quick[c.i] = c.id != null && Data.items.TryGetValue(c.id, out var bd) && (bd.cat == "med" || bd.cat == "food") ? c.id : null; return Saved(Res.Ok());
             }
@@ -91,6 +97,10 @@ namespace S20.Sim
                 case "charity": return Saved(p.Charity());
                 case "craft": return Saved(p.Craft(c.key, c.tier, c.@base));
                 case "bench": return Saved(p.UpgradeBench());
+                case "set.save": return Saved(p.SaveSet(c.i, c.id));
+                case "set.name": return Saved(p.NameSet(c.i, c.id));
+                case "set.drop": return Saved(p.DropSet(c.i));
+                case "set.wear": { var r = p.WearSet(c.i); if (r.ok) { me.reload = null; me.use = null; me.cd = Math.Max(me.cd, 0.3); } return Saved(r); }
                 case "quest.take": return Saved(p.TakeQuest(c.id));
                 case "quest.done": return Saved(p.TurnIn(c.id));
                 case "quest.drop": return Saved(p.DropQuest(c.id));

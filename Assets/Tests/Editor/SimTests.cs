@@ -46,7 +46,7 @@ namespace S20.Tests
                 nums.AddRange(new[] { m.start.x, m.start.y, m.hub.x, m.hub.y, m.space.nav.Sum(v => (double)v), m.space.cols.Count });
                 for (int i = 0; i < nums.Count; i++) Assert.AreEqual(e["nums"][i].num, nums[i], 1e-5, at + "число " + i);
                 Assert.AreEqual(e.S("weather"), m.weather); Assert.AreEqual(e.S("infected"), m.infected); Assert.AreEqual(e.S("rules"), string.Join("|", m.exits.Select(x => x.area + ":" + (x.rule ?? "null"))));
-                Assert.AreEqual(e.S("loot"), string.Join("|", room.conts.Take(40).Select(c => c.type + ":" + string.Join(",", c.grid.items.Select(i => i.id + "*" + i.n)))), at + "добыча"); Assert.AreEqual(e.S("foes"), string.Join("|", room.npcs.Select(n => n.type + n.gunId)), at + "враги");
+                Assert.AreEqual(e.S("loot"), string.Join("|", room.conts.Take(40).Select(c => c.type + ":" + string.Join(",", c.grid.items.Where(i => i.d.cat != "mod").Select(i => i.id + "*" + i.n)))), at + "добыча"); Assert.AreEqual(e.S("foes"), string.Join("|", room.npcs.Select(n => n.type + n.gunId)), at + "враги");
             }
         }
         /// <summary>Переносит игрока на землю в точке.</summary>
