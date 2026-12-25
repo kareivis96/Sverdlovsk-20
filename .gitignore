@@ -14,6 +14,9 @@
 .idea/
 .vscode/
 *.csproj
+!/Server/**/*.csproj
+/Server/**/bin/
+/Server/**/obj/
 *.sln
 *.suo
 *.user

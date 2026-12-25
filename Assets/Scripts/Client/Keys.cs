@@ -26,6 +26,8 @@ namespace S20.Client
         public float sens = 1, sensAds = 1, sensY = 1; public bool invY, togAim, togCrouch, togSprint, togLean;
         /// <summary>Версия раскладки: у старых сохранённых клавиш меняются только те, что стояли по умолчанию.</summary>
         public int keysV;
+        // Общий сервер: ник, адрес и метка этой машины. По метке сервер узнаёт, что вернулся тот же игрок
+        public string nick = "", host = "127.0.0.1", client = "";
         public readonly Dictionary<Bind, KeyCode[]> keys = new Dictionary<Bind, KeyCode[]>();
 
         /// <summary>Порядок и подписи в разделе «Управление».</summary>
@@ -64,11 +66,11 @@ namespace S20.Client
         }
 
         /* ---------- Хранение ---------- */
-        readonly string pre; static IEnumerable<FieldInfo> Fields => typeof(Settings).GetFields(BindingFlags.Public | BindingFlags.Instance).Where(f => f.FieldType == typeof(float) || f.FieldType == typeof(int) || f.FieldType == typeof(bool));
+        readonly string pre; static IEnumerable<FieldInfo> Fields => typeof(Settings).GetFields(BindingFlags.Public | BindingFlags.Instance).Where(f => f.FieldType == typeof(float) || f.FieldType == typeof(int) || f.FieldType == typeof(bool) || f.FieldType == typeof(string));
         /// <summary>pre отделяет настройки проверочных прогонов от настроек игрока.</summary>
         public Settings(string pre = "")
         {
-            this.pre = pre; ResetKeys(); foreach (var f in Fields) { string k = pre + f.Name; if (!PlayerPrefs.HasKey(k)) continue; if (f.FieldType == typeof(float)) f.SetValue(this, PlayerPrefs.GetFloat(k)); else if (f.FieldType == typeof(int)) f.SetValue(this, PlayerPrefs.GetInt(k)); else f.SetValue(this, PlayerPrefs.GetInt(k) == 1); }
+            this.pre = pre; ResetKeys(); foreach (var f in Fields) { string k = pre + f.Name; if (!PlayerPrefs.HasKey(k)) continue; if (f.FieldType == typeof(float)) f.SetValue(this, PlayerPrefs.GetFloat(k)); else if (f.FieldType == typeof(int)) f.SetValue(this, PlayerPrefs.GetInt(k)); else if (f.FieldType == typeof(string)) f.SetValue(this, PlayerPrefs.GetString(k)); else f.SetValue(this, PlayerPrefs.GetInt(k) == 1); }
             foreach (Bind b in Enum.GetValues(typeof(Bind))) { var s = PlayerPrefs.GetString(pre + "key." + b, "").Split(' '); for (int i = 0; i < 2 && s.Length == 2; i++) if (Enum.TryParse(s[i], out KeyCode c)) keys[b][i] = c; }
             // Прежняя версия игры пишет старые клавиши поверх новых, поэтому совпадения проверяются при каждом запуске
             if (keysV < 2 || keys[Bind.Roll][0] == KeyCode.Space && keys[Bind.Jump][0] == KeyCode.Space || keys[Bind.Use][0] == KeyCode.E && keys[Bind.LeanR][0] == KeyCode.E) { keysV = 2; Migrate(); }
@@ -81,7 +83,7 @@ namespace S20.Client
         }
         public void Save()
         {
-            foreach (var f in Fields) { string k = pre + f.Name; var v = f.GetValue(this); if (v is float x) PlayerPrefs.SetFloat(k, x); else PlayerPrefs.SetInt(k, v is bool b ? b ? 1 : 0 : (int)v); }
+            foreach (var f in Fields) { string k = pre + f.Name; var v = f.GetValue(this); if (v is float x) PlayerPrefs.SetFloat(k, x); else if (v is string s) PlayerPrefs.SetString(k, s); else PlayerPrefs.SetInt(k, v is bool b ? b ? 1 : 0 : (int)v); }
             foreach (var e in keys) PlayerPrefs.SetString(pre + "key." + e.Key, e.Value[0] + " " + e.Value[1]); PlayerPrefs.Save();
         }
         public void Forget() { foreach (var f in Fields) PlayerPrefs.DeleteKey(pre + f.Name); foreach (var e in keys) PlayerPrefs.DeleteKey(pre + "key." + e.Key); PlayerPrefs.Save(); }

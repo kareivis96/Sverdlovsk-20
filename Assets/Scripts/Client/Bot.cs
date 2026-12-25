@@ -1,6 +1,7 @@
 // Проверочный прогон без человека: Sverdlovsk-20.exe -bot <сценарий> -out <папка> [-seed N] [-weather night]
 // Ведёт игрока теми же командами, что и клавиатура, сохраняет снимки экрана и журнал.
 // Сценарии: look (области), zoo (враги, аномалии, артефакты), play, ui, exit, menu, keys, bar (окна бара), deal (торговля, верстак, наряды), settings, save, optic, melee (удары ножом и перелезание), blink (мерцание прицелов, seed 1..6 выбирает стволы), sound (громкость звуков).
+// net: общий сервер. Ключи -connect адрес, -nick ник, -squad отряд, -play секунд в рейде; seed выбирает, чем всё кончится: 1 бросить рейд, 2 отключиться и вернуться через меню, 3 обрыв связи, 4 умереть, 5 ходить за товарищем и снимать его.
 // Прерванный рейд проверяют три запуска подряд: cut обрывает игру посреди рейда, back возвращается и закрывает игру, drop возвращается и отказывается.
 using System;
 using System.Collections.Generic;
@@ -15,7 +16,7 @@ namespace S20.Client
     public sealed class Bot
     {
         readonly Game g; readonly string outDir, mode; readonly List<(double t, Action a)> plan = new List<(double, Action)>();
-        double t, turn, tilt; int shot, fpsN, errors; float fpsT, worst; bool started; public int? seed; public string weather; int fpsCap; public bool freeze; bool god; public bool human => mode == "keys" || mode == "settings"; public bool wantsMenu => mode == "menu" || mode == "settings" || mode == "back" || mode == "drop"; public bool wantsBar => mode == "bar" || mode == "deal" || mode == "save";
+        double t, turn, tilt; int shot, fpsN, errors; float fpsT, worst; bool started; public int? seed; public string weather; int fpsCap; public bool freeze; bool god; public bool human => mode == "keys" || mode == "settings" || mode == "net" && seed == 6; public bool wantsMenu => mode == "menu" || mode == "settings" || mode == "back" || mode == "drop" || mode == "net"; public bool wantsBar => mode == "bar" || mode == "deal" || mode == "save";
         Player Me => g.Me; RaidRoom Room => g.Raid; PlayerInput I => g.Me.input; public IStore Store() => mode == "cut" || mode == "back" || mode == "drop" ? CutStore() : mode == "save" ? (IStore)new FileStore(Path.Combine(outDir, "save")) : new MemoryStore();
         string CutDir => Path.Combine(outDir, "..", "cut-save"); IStore CutStore() { if (mode == "cut" && Directory.Exists(CutDir)) Directory.Delete(CutDir, true); return new FileStore(CutDir); }
         /// <summary>Возвращает частоту кадров прогона после смены настроек.</summary>
@@ -43,7 +44,7 @@ namespace S20.Client
         void Look(double x, double y, double h) { double z = g.Room.Ground(x, y) + h - Me.z - S20.Sim.Room.EYE; turn = g.yaw = Math.Atan2(y - Me.y, x - Me.x); tilt = g.pitch = Math.Atan2(z, Math.Max(.3, U.Dist(x, y, Me.x, Me.y))); }
         void Stop() { I.mx = I.my = I.lean = 0; I.sprint = I.fire = I.aim = I.jump = I.crouch = false; }
 
-        void Script() { if (mode == "cut") Cut(); else if (mode == "back") Return(); else if (mode == "drop") Refuse(); else if (mode == "zoo") Zoo(); else if (mode == "bar") Bar(); else if (mode == "deal") Deal(); else if (mode == "settings") Options(); else if (mode == "save") Save(); else if (mode == "optic") Optic(); else if (mode == "melee") Melee(); else if (mode == "blink") Blink(); else if (mode == "guns") Guns(); else if (mode == "perf") Perf(); else if (mode == "hills") Hills(); else if (mode == "sound") Sounds(); else if (mode == "look") Look(); else if (mode == "ui") Windows(); else if (mode == "exit") Exit(); else if (mode == "menu") Menus(); else if (human) Keyboard(); }
+        void Script() { if (mode == "net") At(1.2, () => g.StartCoroutine(Net())); else if (mode == "cut") Cut(); else if (mode == "back") Return(); else if (mode == "drop") Refuse(); else if (mode == "zoo") Zoo(); else if (mode == "bar") Bar(); else if (mode == "deal") Deal(); else if (mode == "settings") Options(); else if (mode == "save") Save(); else if (mode == "optic") Optic(); else if (mode == "melee") Melee(); else if (mode == "blink") Blink(); else if (mode == "guns") Guns(); else if (mode == "perf") Perf(); else if (mode == "hills") Hills(); else if (mode == "sound") Sounds(); else if (mode == "look") Look(); else if (mode == "ui") Windows(); else if (mode == "exit") Exit(); else if (mode == "menu") Menus(); else if (human) Keyboard(); }
 
         /* ---------- Виды всех областей ---------- */
         void Look()
@@ -302,7 +303,7 @@ namespace S20.Client
             At(2.9, () => Click(Text("Управление"))); At(3.3, () => Shot("keys")); At(3.5, () => Click(Cell(Bind.Roll, 0))); At(3.7, () => Shot("wait")); Tap(3.9, KeyCode.G); At(4.2, () => Check($"рывок теперь на {In.Name(Bind.Roll)}", g.set.keys[Bind.Roll][0] == KeyCode.G));
             At(4.4, () => Click(Cell(Bind.Reload, 0))); Tap(4.6, KeyCode.T); At(4.9, () => { Check($"занятая клавиша: перезарядка {In.Name(Bind.Reload)}, фонарь {In.Name(Bind.Torch)}", g.set.keys[Bind.Reload][0] == KeyCode.T && g.set.keys[Bind.Torch][0] == KeyCode.R); Shot("swapped"); }); At(5.1, () => Click(Cell(Bind.Aim, 1))); At(5.4, () => K.Add(KeyCode.Mouse3)); At(5.5, () => K.Remove(KeyCode.Mouse3)); At(5.8, () => Check($"боковая кнопка мыши: {In.Name(g.set.keys[Bind.Aim][1])}", g.set.keys[Bind.Aim][1] == KeyCode.Mouse3));
             At(5.9, () => Click(Cell(Bind.Knife, 0))); Tap(6.1, KeyCode.Escape); At(6.4, () => Check("Esc отменяет назначение", g.screens.name == "settings" && g.set.keys[Bind.Knife][0] == KeyCode.Alpha3)); At(6.5, () => { var s = new Settings("test."); Check("раскладка и громкость пережили перезапуск", s.keys[Bind.Roll][0] == KeyCode.G && s.keys[Bind.Reload][0] == KeyCode.T && Math.Abs(s.vol - g.set.vol) < .001f); });
-            Tap(6.6, KeyCode.Escape); At(6.9, () => Check("Esc возвращает в меню", g.screens.name == "menu")); Tap(7, KeyCode.Return); At(10, () => { Check("Enter в меню открывает бар", g.InBar && !g.inMenu && !g.busy); K.Add(KeyCode.W); }); Tap(10.2, KeyCode.G); At(10.4, () => { Check("рывок по новой клавише", Me.roll != null); K.Remove(KeyCode.W); }); Tap(11.2, KeyCode.LeftAlt); At(11.4, () => Check("старая клавиша больше не работает", Me.roll == null));
+            Tap(6.6, KeyCode.Escape); At(6.9, () => Check("Esc возвращает в меню", g.screens.name == "menu")); At(6.95, () => Click(Text("Одиночная игра"))); Tap(7.1, KeyCode.Return); At(10, () => { Check("Enter в меню открывает бар", g.InBar && !g.inMenu && !g.busy); K.Add(KeyCode.W); }); Tap(10.2, KeyCode.G); At(10.4, () => { Check("рывок по новой клавише", Me.roll != null); K.Remove(KeyCode.W); }); Tap(11.2, KeyCode.LeftAlt); At(11.4, () => Check("старая клавиша больше не работает", Me.roll == null));
             At(11.5, () => Stand(Place("trader", "luba"))); At(12, () => Shot("prompt")); Tap(12.1, KeyCode.F); At(12.5, () => Check("разговор на F", g.screens.name == "trade")); Tap(12.7, KeyCode.Escape); At(13, () => { Check("Esc закрывает торговлю", g.screens.name == null); g.screens.Open("settings"); }); At(13.4, () => Click(Text("Вернуть клавиши"))); At(13.6, () => Click(Text("Да"))); At(13.9, () => { Check("сброс вернул клавиши", g.set.keys[Bind.Roll][0] == KeyCode.LeftAlt && g.set.keys[Bind.Reload][0] == KeyCode.R); Shot("reset"); g.CloseUi(); g.set.ui = 1.2f; g.Apply(); }); foreach (var (t, n, a) in new[] { (14.2, "skills", (string)null), (14.8, "trade", "raya"), (15.4, "inv", null), (16, "craft", null) }) { At(t, () => g.OpenUi(n, a)); At(t + .4, () => { var w = Root.Q(className: "win").worldBound; var r = Root.panel.visualTree.worldBound; Check($"крупный интерфейс, окно {n}: {w.width:0}×{w.height:0} на экране {r.width:0}×{r.height:0}", w.xMin >= -1 && w.yMin >= -1 && w.xMax <= r.width + 1 && w.yMax <= r.height + 1); }); At(t + .5, g.CloseUi); } At(16.8, () => Shot("big-hud")); At(17, () => { g.set.ui = 1; g.Apply(); g.screens.Open("settings"); }); At(17.4, () => Click(Text("Мышь"))); At(17.8, () => { Shot("mouse"); Click(Text("Видео")); }); At(18.2, () => { Shot("video2"); Click(Text("Перекрестие")); }); At(18.6, () => { Shot("cross"); Click(El("cr-c1", 1)); }); At(18.8, () => { Check($"цвет перекрестия {g.set.crossColor:X6}", g.set.crossColor == Crosshair.COLORS[1]); var s = Root.Query<VisualElement>(className: "sl").ToList()[4].worldBound; var q = new Vector2(s.x + s.width * .8f, s.center.y); Send(EventType.MouseDown, q); Send(EventType.MouseUp, q); }); At(19.1, () => { Check($"длина линий {g.set.crossLen:0}", g.set.crossLen > 20); Shot("cross2"); Click(Text("Вернуть исходное")); }); At(19.4, () => { Check("исходное перекрестие вернулось", g.set.crossLen < 12 && g.set.crossColor == Crosshair.COLORS[0]); }); At(19.6, End);
         }
         /* ---------- Сохранение на диск ---------- */
@@ -328,14 +329,88 @@ namespace S20.Client
         }
         void Return()
         {
-            At(1.5, () => { Check("меню предлагает вернуться", g.inMenu && g.Broken != null); Shot("menu"); }); At(2, () => Click(Text("Вернуться в рейд"))); At(9, () => { Check("рейд на паузе", Room != null && !g.busy && g.screens.name == "pause"); Same(5.2); double v = 0; Check($"на экране здоровье {Hud()}", double.TryParse(Hud(), out v) && Math.Abs(v - Me.hp) < 1); Shot("paused"); }); At(9.4, () => Click(Text("Продолжить")));
+            At(1.5, () => { Check("меню предлагает вернуться", g.inMenu && g.Broken != null); Shot("menu"); }); At(1.7, () => Click(Text("Одиночная игра"))); At(1.9, () => Shot("solo")); At(2, () => Click(Text("Вернуться в рейд"))); At(9, () => { Check("рейд на паузе", Room != null && !g.busy && g.screens.name == "pause"); Same(5.2); double v = 0; Check($"на экране здоровье {Hud()}", double.TryParse(Hud(), out v) && Math.Abs(v - Me.hp) < 1); Shot("paused"); }); At(9.4, () => Click(Text("Продолжить")));
             At(9.9, () => { Check("пауза снята", g.screens.name == null); Shot("resumed"); I.my = 1; }); At(11.5, () => { Stop(); var s = Noted(); Check($"игрок идёт дальше, прошёл {U.Dist(Me.x, Me.y, s[1], s[2]):0.0} м", U.Dist(Me.x, Me.y, s[1], s[2]) > 1); }); At(12.3, () => { Shot("moved"); }); At(12.8, () => { Note(); End(); });
         }
         void Refuse()
         {
-            At(1.5, () => { Check("меню снова предлагает вернуться", g.Broken != null); g.screens.Enter(); }); At(8, () => { Check("Enter возвращает в рейд", Room != null); Same(.2); Click(Text("В главное меню")); }); At(9.5, () => { Check("выход в меню сохраняет рейд", g.inMenu && g.Broken != null && Math.Abs(g.Broken.t - Noted()[0]) < .2); Click(Text("Отказаться и умереть")); }); At(10, () => Shot("confirm")); At(10.4, () => Click(Text("Назад"))); At(10.8, () => { Check("можно передумать", g.Broken != null && g.screens.name == "menu"); Click(Text("Отказаться и умереть")); }); At(11.2, () => Click(Text("Отказаться и умереть")));
+            At(1.5, () => { Check("меню снова предлагает вернуться", g.Broken != null); g.screens.Open("menu", "solo"); g.screens.Enter(); }); At(8, () => { Check("Enter возвращает в рейд", Room != null); Same(.2); Click(Text("В главное меню")); }); At(9.5, () => { Check("выход в меню сохраняет рейд", g.inMenu && g.Broken != null && Math.Abs(g.Broken.t - Noted()[0]) < .2); Click(Text("Отказаться и умереть")); }); At(10, () => Shot("confirm")); At(10.4, () => Click(Text("Назад"))); At(10.8, () => { Check("можно передумать", g.Broken != null && g.screens.name == "menu"); Click(Text("Отказаться и умереть")); }); At(11.2, () => Click(Text("Отказаться и умереть")));
             At(15, () => { var s = Noted(); Check("игрок в баре без вещей", g.InBar && !g.inMenu && Profile.SLOTS.All(k => Me.p.equip[k] == null) && Me.p.pockets.items.Count == 0); Check($"схрон {Me.p.stash.items.Count}, деньги {Me.p.money}", Me.p.stash.items.Count == s[7] && Me.p.money == s[8]); Check($"смертей {Me.p.deaths}", Me.p.deaths == 1); Shot("bar"); }); At(15.5, () => g.OpenUi("inv")); At(16, () => Shot("inv"));
             At(16.3, () => { g.CloseUi(); g.ToMenu(); }); At(17, () => { Check("меню больше не предлагает рейд", g.Broken == null && !File.Exists(Path.Combine(CutDir, Game.ME + ".raid.json"))); Shot("menu"); }); At(17.5, End);
+        }
+
+        /* ---------- Общий сервер ---------- */
+        static string Arg(string k, string no) { var a = Environment.GetCommandLineArgs(); int i = Array.IndexOf(a, k); return i >= 0 && i + 1 < a.Length ? a[i + 1] : no; }
+        bool playing;
+        System.Collections.IEnumerator Net()
+        {
+            bool ok = false; System.Collections.IEnumerator Until(Func<bool> f, float sec) { float a = Time.realtimeSinceStartup; while (!(ok = f()) && Time.realtimeSinceStartup - a < sec) yield return null; } var S = new Func<float, WaitForSecondsRealtime>(q => new WaitForSecondsRealtime(q));
+            string nick = Arg("-nick", "Проверка"), host = Arg("-connect", "127.0.0.1"); int squad = int.Parse(Arg("-squad", "1")); float play = float.Parse(Arg("-play", "25"), System.Globalization.CultureInfo.InvariantCulture);
+            Shot("menu"); yield return S(.3f); Check("главное меню с полями", g.inMenu && Root.Query<TextField>().ToList().Count == 2);
+            if (seed == 6) { var tf = Root.Query<TextField>().First(); tf.value = ""; tf.Focus(); string was = null; float a = Time.realtimeSinceStartup; while (Time.realtimeSinceStartup - a < 9 && !g.busy) { if (g.set.nick != was) Log($"ник «{was = g.set.nick}»"); yield return null; } Check("с клавиатуры набран ник, Enter начал подключение", g.busy && g.net.nick == "Тест_1"); Shot("typed"); yield return Until(() => !g.busy, 8); Check("причина в меню: " + g.netWhy, ok && g.inMenu && g.netWhy != null); End(); yield break; }
+            if (seed == 1) { g.Connect(nick, "127.0.0.1:1"); Check("идёт подключение", g.busy && g.Online); yield return S(.2f); Shot("connecting"); yield return Until(() => !g.busy, 8); Check("нет сервера: снова меню с причиной «" + g.netWhy + "»", ok && g.inMenu && g.netWhy != null); yield return S(.3f); Shot("refused"); g.Connect("!", host); Check("негодный ник: " + g.netWhy, !g.busy && !g.Online); g.Connect(nick, "где-то там"); Check("негодный адрес: " + g.netWhy, !g.busy && !g.Online); }
+            var f = Root.Query<TextField>().ToList(); f[0].value = nick; f[1].value = host; yield return S(.2f); Check("поля запомнили набранное", g.set.nick == nick && g.set.host == host); Shot("filled"); yield return S(.2f); Click(Text("Подключиться")); yield return Until(() => g.Online && !g.busy, 25); Check($"в общем баре под ником {g.net?.nick}", ok && g.InBar && !g.inMenu); if (!ok) { Log("причина: " + g.netWhy); End(); yield break; }
+            yield return S(1); Shot("bar"); yield return Shop();
+            I.my = 1; yield return S(1.2f); Stop(); { var q = g.Room.players.Values.FirstOrDefault(o => o != Me && !o.gone); if (q != null) { g.yaw = Math.Atan2(q.y - Me.y, q.x - Me.x); g.pitch = -.1; } else g.yaw += 2.4; } yield return S(.6f); Shot("bar2"); Log($"в баре {string.Join(", ", g.Room.players.Values.Select(p => p.nick))}"); yield return S(.5f);
+            g.OpenUi("exit"); yield return S(.5f); Click(Text("Отряд " + squad)); yield return S(.5f); Check($"отряд {g.net.queue.squad}", g.net.queue.squad == squad); Click(Text("Записаться в рейд")); yield return S(.6f); Check("записан в очередь", g.net.queue.me || g.busy || g.Raid != null); Shot("queue"); yield return S(.1f); if (!g.busy && g.screens.IsOpen) g.CloseUi(); yield return S(.6f); if (!g.busy) Shot("wait");
+            yield return Until(() => g.Raid != null && !g.busy, 90); Check($"рейд начался, карта {g.Raid?.map.seed}, людей {g.Room.players.Count}", ok); if (!ok) { End(); yield break; } yield return S(.3f); Shot("raid"); yield return Until(() => g.net.world.run, 50); { var q = g.Room.players.Values.FirstOrDefault(o => o != Me && !o.gone); if (q != null) { turn = g.yaw = Math.Atan2(q.y - Me.y, q.x - Me.x); g.pitch = -.1; } } yield return S(1.5f); Shot("raid2"); g.OpenUi("map"); yield return S(.5f); Shot("map"); yield return S(.1f); g.CloseUi();
+            if (seed == 5) { yield return Watch(play); yield break; } if (seed is 8 or 9) { yield return Last(seed == 8); yield break; }
+            float from = Time.realtimeSinceStartup; playing = true; god = false; bool cut = false, back = false; double x = 0, y = 0;
+            while (Time.realtimeSinceStartup - from < play && !Me.dead && g.Raid != null && Me.summary == null)
+            {
+                float a = Time.realtimeSinceStartup - from; if (seed == 3 && !cut && a > play * .4f) { cut = true; Log("обрываю соединение"); x = Me.x; y = Me.y; g.line.Close(); yield return S(.25f); Check("связь потеряна, мир стоит", g.Frozen); Shot("lost"); yield return Until(() => !g.Frozen && !g.busy && g.Online, 30); Check($"вернулся сам, сдвиг {U.Dist(x, y, Me.x, Me.y):0.0} м", ok && g.Raid != null && U.Dist(x, y, Me.x, Me.y) < 4); Shot("again"); }
+                if (seed == 2 && !back && a > play * .4f)
+                {
+                    back = true; playing = false; Stop(); yield return S(.5f); x = Me.x; y = Me.y; double hp = Me.hp; int things = Me.p.Bags().Sum(b => b.items.Count); g.screens.Open("pause"); yield return S(.4f); Shot("pause"); yield return S(.1f); Click(Text("Отключиться")); yield return S(1.5f); Check("отключился в меню", g.inMenu && !g.Online); Shot("menu2"); Click(Text("Подключиться")); yield return Until(() => g.Online && !g.busy, 25); yield return S(.3f);
+                    Check($"вернулся в тот же рейд, сдвиг {U.Dist(x, y, Me.x, Me.y):0.0} м, здоровье {hp:0} и {Me.hp:0}, вещей {things} и {Me.p.Bags().Sum(b => b.items.Count)}", ok && g.Raid != null && (Me.dead || U.Dist(x, y, Me.x, Me.y) < 4 && things == Me.p.Bags().Sum(b => b.items.Count))); Shot("back"); playing = true;
+                }
+                yield return null;
+            }
+            playing = false; Stop(); var w = g.net?.world; Log($"в рейде {Time.realtimeSinceStartup - from:0} с, обыскано {looted}, убито рядом {kills}, ответ {g.net?.Ping * 1000:0} мс, поправок {w?.fixes}, наибольшая {w?.drift:0.00} м, последняя {w?.lastFix}"); Shot("play");
+            if (seed == 4 && !Me.dead) { yield return Until(() => Me.dead, 60); }
+            if (!Me.dead) { g.screens.Open("pause", "leave"); yield return S(.4f); Click(Text("Да, остаться")); } else { yield return Until(() => g.screens.name == "summary", 6); Check("итог рейда показан", ok); Shot("summary"); yield return S(.5f); g.ToBar(); }
+            yield return Until(() => g.InBar && !g.busy, 20); yield return S(.6f); Check($"снова в баре, без снаряжения, схрон {Me.p.stash.items.Count}", ok && Profile.SLOTS.All(k => Me.p.equip[k] == null)); Shot("bar3"); g.ToMenu(); yield return S(1); Check("меню после выхода", g.inMenu && !g.Online); End();
+        }
+        /// <summary>Конец рейда по-настоящему: бот сам добегает до открытого Окна или идёт к врагам и не стреляет.</summary>
+        System.Collections.IEnumerator Last(bool leave)
+        {
+            float a = Time.realtimeSinceStartup; float T() => Time.realtimeSinceStartup - a; double worth = 0; Exit x = null; int bag = 0;
+            if (leave)
+            {
+                x = g.Raid.exits.Where(e => e.rule == "nopack" && !e.infected).FirstOrDefault(); if (x == null) { Log("НЕВЕРНО нет чистого Окна без рюкзака, нужен другой рейд"); g.ToMenu(); yield return new WaitForSecondsRealtime(1); End(); yield break; }
+                g.OpenUi("inv"); yield return new WaitForSecondsRealtime(.4f); Click(Text("Сбросить рюкзак")); yield return new WaitForSecondsRealtime(.6f); g.CloseUi(); Check("рюкзак сброшен", Me.p.equip["pack"] == null); Log($"до Окна {U.Dist(x.x, x.y, Me.x, Me.y):0} м");
+            }
+            Area area = Room.map.areas.OrderBy(q => U.Dist(q.x, q.y, Me.x, Me.y)).First(); float asked = -9; bool shown = false;
+            while (T() < 130 && !Me.dead && Me.summary == null && g.Raid != null)
+            {
+                double tx, ty; if (leave) { tx = x.x; ty = x.y; } else { var n = Room.npcs.Where(q => !q.dead).OrderBy(q => U.Dist(q.x, q.y, Me.x, Me.y)).FirstOrDefault(); tx = n?.x ?? area.x; ty = n?.y ?? area.y; }
+                double D = U.Dist(tx, ty, Me.x, Me.y); if (D > (leave ? 1.2 : 2)) { Go(tx, ty, Me.stam > 12); g.yaw = U.TurnTo(g.yaw, Math.Atan2(I.my != 0 || I.mx != 0 ? Me.vy : ty - Me.y, I.my != 0 || I.mx != 0 ? Me.vx : tx - Me.x), 5 * Time.deltaTime); }
+                else { Stop(); if (leave && T() - asked > 8) { asked = T(); yield return new WaitForSecondsRealtime(.3f); bag = Me.p.Bags().Sum(b => b.items.Count); g.Interact(); Log("прошу Окно открыть проход"); } if (leave && !shown && T() - asked > 3) { shown = true; Shot("leaving"); } }
+                yield return null;
+            }
+            Stop(); Log($"прошло {T():0} с, здоровье {Me.hp:0}, поправок {g.net.world.fixes}, наибольшая {g.net.world.drift:0.00} м"); Check(leave ? "вышел через Окно" : "погиб от врага", leave ? Me.summary?.result == "out" : Me.dead); for (float q = T(); g.screens.name != "summary" && T() - q < 6;) yield return null;
+            Check("итог рейда показан: " + Me.summary?.result + ", " + (Me.summary?.by ?? Me.summary?.exit), g.screens.name == "summary"); yield return new WaitForSecondsRealtime(.4f); Shot("summary"); yield return new WaitForSecondsRealtime(.2f); Click(Text("В бар")); for (float q = T(); !(g.InBar && !g.busy) && T() - q < 20;) yield return null; yield return new WaitForSecondsRealtime(.6f);
+            worth = Me.p.Bags().Sum(b => b.items.Count); Check($"в баре, оружие {Me.p.equip["w1"]?.id}, вещей {worth}, перед Окном было {bag}, рейдов {Me.p.raids}, выходов {Me.p.outs}", g.InBar && (leave ? Me.p.equip["w1"] != null && worth == bag : Me.p.equip["w1"] == null)); Shot("bar3"); yield return new WaitForSecondsRealtime(.2f); g.ToMenu(); yield return new WaitForSecondsRealtime(1); End();
+        }
+        System.Collections.IEnumerator Watch(float play)
+        {
+            Player q = null; float a = Time.realtimeSinceStartup, next = 0; bool seen = false; double deadAt = 0;
+            while ((q = g.Room.players.Values.FirstOrDefault(o => o != Me && !o.gone)) == null && Time.realtimeSinceStartup - a < 5) yield return null; if (q == null) { Log("НЕВЕРНО товарища не видно"); End(); yield break; }
+            while (Time.realtimeSinceStartup - a < play + 14 && !Me.dead)
+            {
+                float t0 = Time.realtimeSinceStartup - a; double D = U.Dist(q.x, q.y, Me.x, Me.y), dx = q.x - Me.x, dy = q.y - Me.y; turn = Math.Atan2(dy, dx); if (D > (q.dead ? 1.4 : 3.6)) Go(q.x, q.y, D > 9); else Stop(); g.yaw = U.TurnTo(g.yaw, Math.Atan2(dy, dx), 7 * Time.deltaTime); g.pitch = U.Clamp(Math.Atan2(q.z + (q.dead ? .2 : 1.1) - Me.z - S20.Sim.Room.EYE, Math.Max(.5, D)), -1.2, 1.2);
+                if (t0 > next) { next = t0 + 1.3f; Shot((q.dead ? "dead" : "mate") + (int)D); } if (q.dead && !seen) { seen = true; deadAt = t0; next = t0 + .35f; }
+                if (seen && t0 > deadAt + 4) { Stop(); yield return null; g.Interact(); yield return new WaitForSecondsRealtime(4.5f); Check($"тело товарища обыскивается: {Me.open?.name}, вещей {Me.open?.grid.items.Count}", Me.open != null && Me.open.grid.items.Count > 0); Shot("corpse"); yield return new WaitForSecondsRealtime(.2f); int n = Me.p.Bags().Sum(b => b.items.Count); g.screens.TakeAll(); yield return new WaitForSecondsRealtime(.6f); Check($"вещей в сумках {n} и {Me.p.Bags().Sum(b => b.items.Count)}, в теле {Me.open?.grid.items.Count}", Me.p.Bags().Sum(b => b.items.Count) > n); Shot("taken"); break; }
+                yield return null;
+            }
+            Check("смерть товарища видна", seen); Log($"поправок {g.net.world.fixes}, наибольшая {g.net.world.drift:0.00} м"); yield return new WaitForSecondsRealtime(.3f); g.ToMenu(); yield return new WaitForSecondsRealtime(.8f); End();
+        }
+        /// <summary>Торговля и верстак на общем сервере: то, что клиент угадал, сервер должен подтвердить.</summary>
+        System.Collections.IEnumerator Shop()
+        {
+            int Has(string id) => Inv.Count(Me.p.Bags().Append(Me.p.stash).ToList(), o => o.id == id); int v0 = g.net.world.version, n0 = Has("med_1"); double m0 = Me.p.money; g.OpenUi("trade", "luba"); yield return new WaitForSecondsRealtime(.4f); Click(Of("med_1")); yield return new WaitForSecondsRealtime(.2f); Shot("trade"); yield return new WaitForSecondsRealtime(.1f); Click(Text("Оформить")); yield return new WaitForSecondsRealtime(.05f); int n1 = Has("med_1"); yield return new WaitForSecondsRealtime(.7f);
+            Check($"сделка: аптечек {n0}, сразу {n1}, после ответа {Has("med_1")}; денег {m0} и {Me.p.money}, расхождений {g.net.world.version - v0} {(g.net.world.version > v0 ? g.net.world.odd : "")}", Has("med_1") == n0 + 1 && n1 == n0 + 1 && Me.p.money < m0 && g.net.world.version == v0); g.OpenUi("craft"); yield return new WaitForSecondsRealtime(.4f); if (Text("Собрать") == Vector2.zero) { Click(Text("Докупить")); yield return new WaitForSecondsRealtime(.5f); }
+            int c0 = Has("combat_1"); Click(Text("Собрать")); yield return new WaitForSecondsRealtime(.8f); Check($"верстак: курток {c0} и {Has("combat_1")}", Has("combat_1") == c0 + 1); Shot("craft"); yield return new WaitForSecondsRealtime(.1f); g.OpenUi("inv"); yield return new WaitForSecondsRealtime(.4f); Shot("inv"); yield return new WaitForSecondsRealtime(.1f); g.CloseUi();
         }
 
         /* ---------- Выход через Окно ---------- */
@@ -363,9 +438,10 @@ namespace S20.Client
             stuck += Time.deltaTime; if (stuck < 3) return; if (U.Dist(lastX, lastY, Me.x, Me.y) < .5) { Log("застрял, кувырок"); if (goal != null) skip.Add(goal.id); goal = null; path = null; g.Act("roll"); } stuck = 0; lastX = Me.x; lastY = Me.y;
         }
         void Finish(string why) { done = true; Stop(); Log($"{why}; убито {kills}, обыскано {looted}, спринт {(ran ? "был" : "не был")}, кувырок {(rolled ? "был" : "не был")}, здоровье {Me.hp:0}"); Shot("last"); At(t + 2.5, End); }
+        double askT; int asked;
         void Fight()
         {
-            if (Me.dead) { Finish("бот погиб"); return; } if (t > LIMIT) { Finish("время вышло"); return; }
+            bool net = mode == "net"; if (net) { if (Me.dead) { Stop(); return; } } else { if (Me.dead) { Finish("бот погиб"); return; } if (t > LIMIT) { Finish("время вышло"); return; } }
             int k = Room.npcs.Count(n => n.dead); if (k > kills) { kills = k; Log($"убит враг, здоровье {Me.hp:0}, в магазине {Me.p.equip["w1"]?.mag}"); if (k == 1) { Soon(.15, "kill"); Soon(1.2, "body"); } }
             if (Me.open != null)
             {
@@ -379,15 +455,15 @@ namespace S20.Client
                 if (Me.hurtT < .3 && Me.stam > 60 && Me.roll == null) { g.Act("roll"); if (!rolled) { rolled = true; Soon(.22, "roll"); } } if (Me.p.equip["w1"]?.mag == 0 && Me.reload == null) g.Act("reload"); if (!shotFire && I.fire) { shotFire = true; Soon(.12, "shooting"); } return;
             }
             I.aim = false; tilt = 0; if (goal == null || skip.Contains(goal.id)) { goal = Room.conts.Where(c => !skip.Contains(c.id) && c.type == "body" && U.Dist(c, Me) < 40).OrderBy(c => U.Dist(c, Me)).FirstOrDefault(); path = null; }
-            if (goal != null) { if (U.Dist(goal, Me) < 1.6) { Stop(); Look(goal.x, goal.y, .2); I.yaw = turn; I.pitch = tilt; g.Interact(); if (Me.open == null) skip.Add(goal.id); } else Go(goal.x, goal.y, false); return; }
-            var f = Room.npcs.Where(n => !n.dead).OrderBy(n => U.Dist(n, Me)).FirstOrDefault(); if (f == null) { Finish("врагов не осталось"); return; }
+            if (goal != null) { if (U.Dist(goal, Me) < 1.6) { Stop(); Look(goal.x, goal.y, .2); I.yaw = turn; I.pitch = tilt; if (net) { if (t - askT > .7) { askT = t; g.Interact(); if (++asked > 3) { skip.Add(goal.id); asked = 0; } } } else { g.Interact(); if (Me.open == null) skip.Add(goal.id); } } else Go(goal.x, goal.y, false); return; }
+            var f = Room.npcs.Where(n => !n.dead).OrderBy(n => U.Dist(n, Me)).FirstOrDefault(); if (f == null) { if (net) Stop(); else Finish("врагов не осталось"); return; }
             Go(f.x, f.y, Me.stam > 40 || Me.sprint && Me.stam > 5); if (!ran && Me.sprint && U.Hypot(Me.vx, Me.vy) > 5.5) { ran = true; Soon(.4, "sprint"); }
         }
         public void Think(float dt)
         {
             if (!started) { started = true; turn = g.yaw; } t += dt; if (t > 1) { float u = Time.unscaledDeltaTime; fpsT += u; fpsN++; if (t > 2 && u > worst) worst = u; }
             if (!Ear) return; int i = plan.FindIndex(q => q.t <= t); if (i >= 0) { var a = plan[i].a; plan.RemoveAt(i); a(); }
-            if (yawV != 0) g.yaw += yawV * dt; sample?.Invoke(); if (god && !Me.dead) Me.hp = Me.stam = 100; if (human) return; if (mode == "look" || mode == "zoo" || mode == "bar" || mode == "hills") { g.yaw = turn; g.pitch = tilt; } else if (mode == "play") { if (!done) Fight(); g.yaw = U.TurnTo(g.yaw, turn, (fought ? 7 : 4) * dt); g.pitch += U.Clamp(tilt - g.pitch, -4 * dt, 4 * dt); }
+            if (yawV != 0) g.yaw += yawV * dt; sample?.Invoke(); if (god && !Me.dead) Me.hp = Me.stam = 100; if (human) return; if (mode == "look" || mode == "zoo" || mode == "bar" || mode == "hills") { g.yaw = turn; g.pitch = tilt; } else if (mode == "net") { if (playing && !g.busy && g.Raid != null && !g.Frozen && !g.inMenu) { Fight(); g.yaw = U.TurnTo(g.yaw, turn, (fought ? 7 : 4) * dt); g.pitch += U.Clamp(tilt - g.pitch, -4 * dt, 4 * dt); } } else if (mode == "play") { if (!done) Fight(); g.yaw = U.TurnTo(g.yaw, turn, (fought ? 7 : 4) * dt); g.pitch += U.Clamp(tilt - g.pitch, -4 * dt, 4 * dt); }
         }
     }
 }

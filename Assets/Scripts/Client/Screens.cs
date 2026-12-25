@@ -24,9 +24,9 @@ namespace S20.Client
         }
         public void Close() { grids.Cancel(); grids.CloseMenu(); grids.mode = null; capture = null; name = null; root.Show(false); root.Clear(); }
         /// <summary>Из настроек назад: в меню или на паузу.</summary>
-        public void Back() { if (name != "settings") { if (app.inMenu) Open("menu"); return; } Open(backTo ?? (app.inMenu ? "menu" : "pause")); }
-        /// <summary>Enter в главном меню.</summary>
-        public void Enter() { if (name != "menu" || arg != null) return; if (app.Broken != null) app.Resume(); else app.Play(); }
+        public void Back() { if (name != "settings") { if (app.inMenu) Open("menu", (string)arg == "new" || (string)arg == "drop" ? "solo" : null); return; } Open(backTo ?? (app.inMenu ? "menu" : "pause")); }
+        /// <summary>Enter в главном меню: подключиться, а на странице одиночной игры продолжить её.</summary>
+        public void Enter() { if (name != "menu") return; if (arg == null) app.Connect(app.set.nick, app.set.host); else if ((string)arg != "solo") return; else if (app.Broken != null) app.Resume(); else app.Play(); }
         /// <summary>Перерисовывает окно. Пока вещь в руке или открыто меню, ждёт: обновит MapTick.</summary>
         public void Draw() { if (name == null) return; if (dirty = grids.Busy) return; grids.Reset(); grids.mode = null; root.Clear(); root.Add(Body()); }
         VisualElement Body()
@@ -93,10 +93,10 @@ namespace S20.Client
             foreach (var a in r.map.areas) { float y = Mathf.Max(m + 20, m + (float)(a.y - a.r * (a.key == "village" ? 1.02 : .84)) * k - 26); At(H(Data.areas[a.key].name, "nm area"), m + (float)a.x * k, y); At(T(a.infected ? "заражено, вход в ОЗК или «Заре»" : Data.areas[a.key].desc, "nm desc" + (a.infected ? " inf" : "")), m + (float)a.x * k, y + 22); }
             mapSigns = new Signs(sheet, 28); mapMe = Glyph("arrow", "#b5341c", "me"); mapMe.style.width = mapMe.style.height = 30; sheet.Add(mapMe); MapTick();
             VisualElement Li(string g, string c, string t) => Div("li", Sign(g, c, 28), T(t));
-            return Frame("Карта", Div("cols", Div("col", sheet), Div("legend", H("Условные знаки", "h3"), Li("window", r.exitsOpen ? "#2f6d4a" : "#6f6a60", r.exitsOpen ? "Окно, открыто" : "Окно, откроется позже"), Li("nopack", "#c0651d", "Только без рюкзака"), Li("noarmor", "#c0651d", "Только без брони"), Li("quest", "#b5341c", "Место наряда"), Li("probe", "#2b5f86", "Грузовой зонд"), T($"Погода: {WEATHER[r.map.weather]}.", "note"), r.map.infected != null ? T($"Заражена область: {Data.areas[r.map.infected].name}.", "note") : null, T(r.exitsOpen ? "Все Окна открыты." : "Окна без рюкзака и без брони открыты сразу. Остальные откроются через пять минут после начала рейда.", "note"))));
+            return Frame("Карта", Div("cols", Div("col", sheet), Div("legend", H("Условные знаки", "h3"), Li("window", r.exitsOpen ? "#2f6d4a" : "#6f6a60", r.exitsOpen ? "Окно, открыто" : "Окно, откроется позже"), Li("nopack", "#c0651d", "Только без рюкзака"), Li("noarmor", "#c0651d", "Только без брони"), Li("quest", "#b5341c", "Место наряда"), Li("probe", "#2b5f86", "Грузовой зонд"), app.Online ? Li("star", TopoMap.MATE, "Ваш отряд") : null, T($"Погода: {WEATHER[r.map.weather]}.", "note"), r.map.infected != null ? T($"Заражена область: {Data.areas[r.map.infected].name}.", "note") : null, T(r.exitsOpen ? "Все Окна открыты." : "Окна без рюкзака и без брони открыты сразу. Остальные откроются через пять минут после начала рейда.", "note"))));
         }
         /// <summary>Двигает отметки на открытой карте.</summary>
-        public void MapTick() { if (dirty && !grids.Busy) Draw(); grids.Tick(); if (name != "map" || mapSigns == null) return; var me = app.Me; var r = app.Raid; if (r == null) return; const float m = 34; float k = (860 - m * 2) / (float)r.map.size; mapSigns.Begin(); foreach (var q in TopoMap.Marks(r)) mapSigns.Put(q.id, q.glyph, q.bg, m + (float)q.x * k, m + (float)q.y * k); mapSigns.End(); mapMe.Put(m + (float)me.x * k, m + (float)me.y * k); mapMe.style.rotate = new Rotate(new Angle((float)(app.yaw * 57.29578 + 90))); mapMe.BringToFront(); }
+        public void MapTick() { if (dirty && !grids.Busy) Draw(); grids.Tick(); CrewTick(); if (name != "map" || mapSigns == null) return; var me = app.Me; var r = app.Raid; if (r == null) return; const float m = 34; float k = (860 - m * 2) / (float)r.map.size; mapSigns.Begin(); foreach (var q in TopoMap.Marks(r)) mapSigns.Put(q.id, q.glyph, q.bg, m + (float)q.x * k, m + (float)q.y * k); mapSigns.End(); mapMe.Put(m + (float)me.x * k, m + (float)me.y * k); mapMe.style.rotate = new Rotate(new Angle((float)(app.yaw * 57.29578 + 90))); mapMe.BringToFront(); }
 
         /* ---------- Пауза, меню, итог ---------- */
         /// <summary>Памятка по управлению с теми клавишами, которые назначены сейчас.</summary>
@@ -106,10 +106,10 @@ namespace S20.Client
         }
         VisualElement Pause()
         {
-            string ask = arg as string; bool raid = app.Raid != null; var left = Div("col", Btn("Продолжить", app.CloseUi, "red big")); void A(VisualElement e, float m = 12) { e.style.marginTop = m; left.Add(e); }
+            string ask = arg as string; bool raid = app.Raid != null, net = app.Online; var left = Div("col", Btn("Продолжить", app.CloseUi, "red big")); void A(VisualElement e, float m = 12) { e.style.marginTop = m; left.Add(e); }
             if (ask != null) { A(T("Вы погибнете: всё, что при вас, пропадёт. Уйти?", "note"), 16); A(Btn("Да, остаться в Периметре", app.ToBar, "red")); A(Btn("Нет", () => Open("pause"))); }
-            else { A(Btn("Настройки", () => Open("settings"))); if (raid) A(Btn("Бросить рейд", () => Open("pause", "leave"))); A(Btn("В главное меню", app.ToMenu)); A(Btn("Выйти из игры", Application.Quit)); if (raid) A(T("Если выйти, рейд остановится. Вернуться в него можно будет из главного меню.", "note")); }
-            left.style.width = 300; return Div("win", Div("head", Plate("Пауза")), Div("cols", left, Div("col last", H("Управление", "h3"), Controls())));
+            else { A(Btn("Настройки", () => Open("settings"))); if (raid) A(Btn("Бросить рейд", () => Open("pause", "leave"))); A(Btn(net ? "Отключиться от сервера" : "В главное меню", app.ToMenu)); A(Btn("Выйти из игры", Application.Quit)); if (raid) A(T(net ? "Общий рейд на паузу не встаёт. Если отключиться, тело останется на месте, и его могут убить. Вернуться в рейд можно под тем же ником." : "Если выйти, рейд остановится. Вернуться в него можно будет из главного меню.", "note")); }
+            left.style.width = 300; return Div("win", Div("head", Plate(net ? "Меню" : "Пауза")), Div("cols", left, Div("col last", H("Управление", "h3"), Controls())));
         }
         VisualElement Summary(Summary s)
         {
@@ -117,17 +117,31 @@ namespace S20.Client
             var sum = Div("sum", Row("Время", Clock(s.time)), Row("Убито", s.kills + ""), Row(!ok ? "Потеряно на" : s.gain < 0 ? "Убыток" : "Прибыток", (ok && s.gain > 0 ? "+" : "") + Money(Math.Abs(s.gain)))); if (s.notes > 0) sum.Add(Row("Записок в архив", s.notes + "")); e.Add(sum);
             e.Add(Div("btns", Btn("В бар", app.ToBar, "red big"))); return e;
         }
+        /// <summary>Набирают текст. Буквы в это время не считаются назначенными клавишами.</summary>
+        public bool Typing => root.panel?.focusController.focusedElement is VisualElement e && (e is TextField || e.GetFirstAncestorOfType<TextField>() != null);
+        /// <summary>Поле ввода с подписью. Набранное запоминается сразу, поэтому перерисовка окна его не стирает.</summary>
+        static VisualElement Field(string label, string value, int max, string cls, Action<string> set)
+        {
+            var f = new TextField { value = value ?? "", maxLength = max, isDelayed = false }; f.RegisterValueChangedCallback(e => set(e.newValue)); f.RegisterCallback<PointerUpEvent>(e => e.StopPropagation()); return Div(("field " + cls).Trim(), T(label), f);
+        }
         VisualElement Menu(string view)
         {
+            if (view == null)
+            {
+                var m = Div("start", Div("title", Div("a", H("Свердловск")), Div("b", H("20"))), T("В 1979 году город-дублёр повторил чужую аварию. С тех пор он повторяет её каждую ночь, в 4:12, и каждый раз немного ошибается.", "lead sh"));
+                m.Add(Div("fields", Field("Ник", app.set.nick, S20.Sim.Net.Net.NICK_MAX, "nick", v => app.set.nick = v), Field("Адрес сервера", app.set.host, 80, "host", v => app.set.host = v))); m.Add(app.netWhy != null ? T(app.netWhy, "warn wide") : T("Адрес компьютера, на котором запущен сервер. Если это ваш компьютер, то 127.0.0.1.", "note"));
+                m.Add(Btn("Подключиться", () => app.Connect(app.set.nick, app.set.host), "red big")); m.Add(Btn(app.Broken != null ? "Одиночная игра, рейд прерван" : "Одиночная игра", () => Open("menu", "solo"))); m.Add(Btn("Настройки", () => Open("settings"))); m.Add(Btn("Управление", () => { tabSet = "keys"; Open("settings"); })); m.Add(Btn("Выйти из игры", Application.Quit)); return m;
+            }
             var e = Div("start", Div("title", Div("a", H("Свердловск")), Div("b", H("20")))); bool save = app.HasSave;
-            var cut = app.Broken; if (view == "drop" && cut != null) { e.Add(H("Отказаться от рейда?", "h2 sh")); e.Add(T("Вы погибнете: снаряжение и добыча пропадут. Очнётесь в баре без вещей. Схрон, деньги и узлы ремесла останутся.", "lead sh")); e.Add(Btn("Отказаться и умереть", app.Abandon, "red big")); e.Add(Btn("Назад", () => Open("menu"))); return e; }
-            if (view == "new") { e.Add(H("Начать заново?", "h2 sh")); e.Add(T(cut != null ? "Схрон, деньги, открытые узлы и прерванный рейд сотрутся." : "Схрон, деньги и открытые узлы сотрутся.", "lead sh")); e.Add(Btn("Стереть и начать", () => app.Play(true), "red big")); e.Add(Btn("Назад", () => Open("menu"))); return e; }
+            var cut = app.Broken; if (view == "drop" && cut != null) { e.Add(H("Отказаться от рейда?", "h2 sh")); e.Add(T("Вы погибнете: снаряжение и добыча пропадут. Очнётесь в баре без вещей. Схрон, деньги и узлы ремесла останутся.", "lead sh")); e.Add(Btn("Отказаться и умереть", app.Abandon, "red big")); e.Add(Btn("Назад", () => Open("menu", "solo"))); return e; }
+            if (view == "new") { e.Add(H("Начать заново?", "h2 sh")); e.Add(T(cut != null ? "Схрон, деньги, открытые узлы и прерванный рейд сотрутся." : "Схрон, деньги и открытые узлы сотрутся.", "lead sh")); e.Add(Btn("Стереть и начать", () => app.Play(true), "red big")); e.Add(Btn("Назад", () => Open("menu", "solo"))); return e; }
             if (cut != null)
             {
                 e.Add(H("Рейд прерван", "h2 sh")); e.Add(T($"Прошло {Clock(cut.t)} из {Clock(RaidRoom.RAID_TIME)}, здоровье {Math.Ceiling(cut.hp)}." + (cut.area != null ? $" Место: {Data.areas[cut.area].name}." : "") + (cut.kills > 0 ? $" Убито: {cut.kills}." : ""), "lead sh"));
                 e.Add(Btn("Вернуться в рейд", app.Resume, "red big")); e.Add(Btn("Отказаться и умереть", () => Open("menu", "drop")));
             }
-            else { e.Add(T("В 1979 году город-дублёр повторил чужую аварию. С тех пор он повторяет её каждую ночь, в 4:12, и каждый раз немного ошибается.", "lead sh")); e.Add(Btn(save ? "Продолжить" : "Начать", () => app.Play(), "red big")); } if (save) e.Add(Btn("Новая игра", () => Open("menu", "new"))); e.Add(Btn("Настройки", () => Open("settings"))); e.Add(Btn("Управление", () => { tabSet = "keys"; Open("settings"); })); e.Add(Btn("Выйти из игры", Application.Quit)); return e;
+            else { e.Add(H("Одиночная игра", "h2 sh")); e.Add(T("Идёт на этом компьютере, сервер не нужен. Схрон и деньги у неё свои.", "lead sh")); e.Add(Btn(save ? "Продолжить" : "Начать", () => app.Play(), "red big")); }
+            if (save) e.Add(Btn("Новая игра", () => Open("menu", "new"))); e.Add(Btn("Назад", () => Open("menu"))); return e;
         }
     }
 }

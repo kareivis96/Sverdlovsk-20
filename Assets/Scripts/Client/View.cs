@@ -109,7 +109,8 @@ namespace S20.Client
         void PoseOf(Actor a, Ent e, float dt, double al)
         {
             var p = e as Player; var n = e as Npc; double f = p != null ? p.face : e.yaw, x = U.Lerp(e.px, e.x, al), y = U.Lerp(e.py, e.y, al), v = U.Hypot(e.vx, e.vy); bool beast = n != null && n.gun == null;
-            a.s = new Pose { x = x, y = y, z = U.Lerp(e.pz, e.z, al), yaw = e.pface + U.AngDiff(e.pface, f) * al, pitch = (float)e.pitch, crouch = (float)U.Lerp(e.pcrouch, e.crouch, al), lean = p != null ? (float)(p.lean / Room.LEAN) : 0, vx = e.vx, vy = e.vy, speed = p != null && p.air ? 0 : v, sprint = p != null ? p.sprint : n.gun != null && v > 4.6, roll = -1, reload = p != null ? p.reload != null ? (float)(p.reload.t / p.reload.total) : -1 : n.reload > 0 ? .5f : -1, fireT = (float)e.fireT, meleeT = (float)e.meleeT, hurtT = (float)e.hurtT, wind = n != null ? (float)n.wind : 0, dead = e.dead, beast = beast, crawl = n != null && n.d.crawl, hunch = beast ? .25f : 0, using_ = p?.use != null, fall = a.fall };
+            if (p != null) { x += p.ox; y += p.oy; } // поправка сервера расходится за несколько кадров, без рывка
+            a.s = new Pose { x = x, y = y, z = U.Lerp(e.pz, e.z, al) + (p?.oz ?? 0), yaw = e.pface + U.AngDiff(e.pface, f) * al, pitch = (float)e.pitch, crouch = (float)U.Lerp(e.pcrouch, e.crouch, al), lean = p != null ? (float)(p.lean / Room.LEAN) : 0, vx = e.vx, vy = e.vy, speed = p != null && p.air ? 0 : v, sprint = p != null ? p.sprint : n.gun != null && v > 4.6, roll = -1, reload = p != null ? p.reload != null ? (float)(p.reload.t / p.reload.total) : -1 : n.reload > 0 ? .5f : -1, fireT = (float)e.fireT, meleeT = (float)e.meleeT, hurtT = (float)e.hurtT, wind = n != null ? (float)n.wind : 0, dead = e.dead, beast = beast, crawl = n != null && n.d.crawl, hunch = beast ? .25f : 0, using_ = p?.use != null, fall = a.fall };
             a.rig.Update(dt, a.s); if ((frame + (n?.nid ?? 0)) % 10 == 0) { float d = World.Dim(world.Inside(x, y)); if (d != a.dim) a.mat.SetFloat("_Dim", a.dim = d); } if (n != null && n.d.cloak) { float cl = !e.dead ? Mathf.Clamp((float)n.cloak, .06f, 1) : 1; a.rig.SetShadow(cl > .5f); a.mat.SetFloat("_Fade", cl); } a.mat.SetFloat("_Flash", e.dead ? 0 : Mathf.Max(0, 1 - (float)e.hurtT / .14f));
         }
         void Show(Actor a, bool on) { if (a.on == on) return; a.on = on; a.rig.root.gameObject.SetActive(on); }
@@ -174,7 +175,13 @@ namespace S20.Client
                 double dx = n.x - px, dy = n.y - py, D = U.Hypot(dx, dy); if (D > far && !actors.ContainsKey(n.id)) continue; bool lying = n.dead && !actors.ContainsKey(n.id); var a = Get(n); if (D > far) { Show(a, false); if (D > far + 30 && !n.dead) { Free(a); actors.Remove(n.id); } continue; } Show(a, true);
                 if ((frame + n.nid) % 6 == 0) { var e = me.Eye; a.los = !n.dead && room.space.Clear(e.x, e.y, e.z, n.x, n.y, n.Top); } a.wait += dt; bool back = dx * aimDir.x - dy * aimDir.z < -3; int skip = D > 110 || back && D > 25 ? 3 : D > 60 || n.dead && D > 12 ? 2 : 1; if (!lying && (frame + n.nid) % skip != 0) continue; PoseOf(a, n, lying ? 1 : a.wait, al); a.wait = 0;
             }
-            foreach (var p in room.players.Values) if (p != me) { var a = Get(p); Dress(a, p); PoseOf(a, p, dt, al); }
+            foreach (var p in room.players.Values)
+            {
+                if (p == me) continue; bool known = actors.TryGetValue(p.id, out var a); if (p.gone) { if (known) Show(a, false); continue; } double D = U.Dist(p.x, p.y, px, py); if (D > far) { if (known) Show(a, false); continue; }
+                a = Get(p); Show(a, true); if ((frame + p.num) % 6 == 0) { var e = me.Eye; a.los = room.space.Clear(e.x, e.y, e.z, p.x, p.y, p.dead ? p.z + .4 : p.Top); } Dress(a, p); PoseOf(a, p, dt, al);
+            }
+            // Игрок отключился или ушёл из бара
+            if (frame % 20 == 0) foreach (var id in actors.Keys.Where(k => k[0] == '@' && !room.players.ContainsKey(k)).ToList()) { Free(actors[id]); actors.Remove(id); }
         }
         /// <summary>Контейнеры, вещи на земле и метки над неосмотренным.</summary>
         void Things(float dt)
@@ -248,7 +255,9 @@ namespace S20.Client
                 case "climb": if (mine) dipV -= .5f; fx.Dust(e.x, e.y, 2, .4f); break;
                 case "jump": if (mine) dipV -= .35f; break; case "land": if (mine) dipV -= Mathf.Min(2.6f, (float)e.r * .3f); if (e.r > 5) fx.Dust(e.x, e.y, 5, .6f); break;
                 case "roll": if (mine) dipV -= 1.3f; fx.Dust(e.x, e.y, 5, .7f); break; case "drop": fx.Dust(e.x, e.y, 3, .5f); break; case "probe": for (int i = 0; i < 3; i++) fx.Dust(e.x, e.y, 9, 2.4f); break;
-                case "playerdeath": if (mine) { fx.Stain(e.x, e.y, 1.5f); shake = 1; } break;
+                case "playerdeath":
+                    if (mine) { fx.Stain(e.x, e.y, 1.5f); shake = 1; break; }
+                    if (room.players.TryGetValue(e.who, out var q) && actors.TryGetValue(e.who, out var b)) b.fall = e.dx * Math.Cos(q.yaw) + e.dy * Math.Sin(q.yaw) > 0 ? -1 : 1; fx.Stain(e.x, e.y, 1.1f); later.Add((time + .5, e.x + .3, e.y + .2, 1.6f, null)); break;
             }
         }
     }

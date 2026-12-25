@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Правила игры те же, что у клиента: исходники берутся прямо из Assets/Scripts/Sim -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>sverdlovsk20-server</AssemblyName>
+    <RootNamespace>S20.Server</RootNamespace>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RollForward>Major</RollForward>
+    <SatelliteResourceLanguages>ru</SatelliteResourceLanguages>
+    <DebugType>embedded</DebugType>
+    <TieredPGO>true</TieredPGO>
+    <NuGetAudit>false</NuGetAudit>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="../Assets/Scripts/Sim/**/*.cs" LinkBase="Sim" />
+    <Content Include="../Assets/Resources/data.json" Link="data.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

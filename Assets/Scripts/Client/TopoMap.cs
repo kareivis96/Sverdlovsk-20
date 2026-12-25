@@ -69,10 +69,13 @@ namespace S20.Client
             tex = c.Tex();
         }
         /// <summary>Знаки Окон, места нарядов и зонда для миникарты, листа и компаса.</summary>
+        /// <summary>Цвет своего отряда на карте, компасе и над головой.</summary>
+        public const string MATE = "#3f7f93";
         public static IEnumerable<(string id, double x, double y, string glyph, string bg, string text)> Marks(RaidRoom r)
         {
             foreach (var e in r.exits) { bool on = r.ExitOpen(e); yield return ("e" + e.id, e.x, e.y, e.rule ?? "window", on ? e.rule != null ? "#c0651d" : "#2f6d4a" : "#6f6a60", e.rule != null ? RULE[e.rule] : on ? "выход" : null); }
             foreach (var m in r.marks) yield return ("m" + m.id, m.x, m.y, "quest", "#b5341c", ""); if (r.probe != null && r.conts.Contains(r.probe)) yield return ("p", r.probe.x, r.probe.y, "probe", "#2b5f86", "зонд");
+            foreach (var p in r.players.Values) if (p.mate && !p.gone) yield return (p.id, p.x, p.y, p.dead ? "skull" : "star", p.dead || !p.online ? "#6f6a60" : MATE, p.nick);
         }
     }
 

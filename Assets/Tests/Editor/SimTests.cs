@@ -171,7 +171,7 @@ namespace S20.Tests
             p.pockets.items.Clear(); pk.items.Clear(); var stack = new Item("ammo545_1", 20); pk.Place(stack, 3, 2); var c = new Cont { id = 9999, type = "ground", x = s.me.x, y = s.me.y, grid = new Grid(8, 8), searched = true }; room.conts.Add(c); s.me.open = c;
             var it = new Item("ammo545_1", 30); c.grid.Add(it); Assert.IsTrue(g.Command("a", new Cmd { t = "move", from = L("loot", it), to = new Loc { c = "pockets" } }).ok); Assert.AreEqual(50, stack.n); Assert.AreEqual(0, p.pockets.items.Count); Assert.AreEqual(0, c.grid.items.Count);
             // Излишек занимает новую клетку там, куда тащили
-            room.conts.Add(c); it = new Item("ammo545_1", 30); c.grid.Add(it); Assert.IsTrue(g.Command("a", new Cmd { t = "move", from = L("loot", it), to = At("pockets", 2, 1) }).ok); Assert.AreEqual(60, stack.n); Assert.AreEqual(20, p.pockets.At(2, 1).n);
+            Assert.IsNull(s.me.open, "опустевшая куча закрывается"); s.me.open = c; room.conts.Add(c); it = new Item("ammo545_1", 30); c.grid.Add(it); Assert.IsTrue(g.Command("a", new Cmd { t = "move", from = L("loot", it), to = At("pockets", 2, 1) }).ok); Assert.AreEqual(60, stack.n); Assert.AreEqual(20, p.pockets.At(2, 1).n);
             Assert.AreEqual(0, Inv.Give(p.Bags(), "ammo545_1", 25)); Assert.AreEqual(45, p.pockets.At(2, 1).n); Assert.AreEqual(2, pk.items.Count + p.pockets.items.Count);
         }
         [Test] public void T16_Бинокль_из_старой_записи_возвращается_деньгами()

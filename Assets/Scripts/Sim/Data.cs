@@ -9,7 +9,7 @@ namespace S20.Sim
     public sealed class ItemDef
     {
         public string id, @base, cat, slot, cls, name, desc, cal, grade;
-        public int tier, w, h, stack, pellets, mag, quick, gw, gh;
+        public int tier, w, h, stack, pellets, mag, quick, gw, gh, index;
         public double rpm, dmg, reload, spread, range, noise, speed, weight, price, dmgMul, pen, heal, dur, use, prot, anom, carry, rate, move;
         /// <summary>Подброс ствола за выстрел, градусы.</summary>
         public double recoil;
@@ -78,9 +78,11 @@ namespace S20.Sim
             string c = d.cls; d.range = Math.Round(d.range * (c == "assault" ? 2.1 : c == "smg" ? 1.9 : c == "sniper" ? 2.6 : c == "shotgun" ? 1.3 : 1.7)); d.speed *= c == "sniper" ? 3 : 3.4; d.spread *= c == "shotgun" ? 0.62 : 0.6; d.noise *= 1.7;
             double k = c == "assault" ? 0.95 : c == "smg" ? 0.6 : c == "pistol" ? 1.9 : c == "shotgun" ? 4.2 : d.rpm > 100 ? 2.4 : 5; string b = d.@base; k *= b == "aks74u" ? 1.12 : b == "m4" ? 0.84 : b == "ppsh" ? 1.05 : b == "mp5" ? 0.8 : b == "glock" ? 0.82 : b == "saiga" ? 0.9 : 1; d.recoil = Math.Round(k * (1.07 - d.tier * 0.07), 2);
         }
+        /// <summary>Отпечаток таблиц. У клиента и сервера он должен совпадать.</summary>
+        public static uint Hash { get; private set; }
         public static void Load(string json)
         {
-            if (Ready) return;
+            if (Ready) return; Hash = 2166136261; foreach (char c in json) if (c != '\r') unchecked { Hash = (Hash ^ c) * 16777619; }
             var r = J.Parse(json);
             tiers = new TierDef[6];
             for (int i = 1; i < 6; i++) { var t = r["TIERS"][i]; tiers[i] = new TierDef { id = i, name = t.S("name"), color = t.S("color"), hex = t.I("hex") }; }
@@ -98,7 +100,7 @@ namespace S20.Sim
                     silent = v.B("silent"), seal = v.B("seal"),
                 };
                 if (v.Has("buff")) { d.buff = new Dictionary<string, double>(); foreach (var b in v["buff"].obj) d.buff[b.k] = b.v.num; }
-                if (d.cat == "weapon") FirstPerson(d); items[d.id] = d; itemList.Add(d);
+                if (d.cat == "weapon") FirstPerson(d); d.index = itemList.Count; items[d.id] = d; itemList.Add(d);
                 if (!byCat.TryGetValue(d.cat, out var pool)) byCat[d.cat] = pool = new List<ItemDef>[7];
                 (pool[d.tier] ??= new List<ItemDef>()).Add(d);
             }

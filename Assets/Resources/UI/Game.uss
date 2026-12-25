@@ -123,3 +123,13 @@ Label { margin: 0; padding: 0; color: #ece7d8; }
 .btn.big.fill-w Label { font-size: 23px; }
 .cr .opt { min-height: 44px; } .cr-l { width: 468px; } .cr-r { width: 468px; } .cr-look { height: 236px; flex-direction: row; border-width: 2px; border-color: #33433c; margin-top: 8px; } .cr-look > .cr-a { flex-grow: 1; background-color: #30382b; } .cr-look > .cr-b { flex-grow: 1; background-color: #7d8078; } .cr-look > .cr-c { flex-grow: 1; background-color: #c3cbc8; }
 .cr-sw { flex-direction: row; margin-top: 10px; justify-content: space-between; } .cr-c1 { width: 48px; height: 28px; border-width: 2px; border-color: #33433c; } .cr-c1.on { border-color: #f2e3b4; }
+
+/* ---------- Общий сервер: строка связи, имена, поля ввода, сбор в рейд ---------- */
+.link { position: absolute; top: 104px; left: 0; right: 0; align-items: center; } .link.hall { top: 16px; } .link Label { font-size: 21px; background-color: rgba(38, 51, 45, .92); padding: 7px 15px 5px; border-radius: 2px; } .link.bad Label { background-color: #a63a20; }
+.tag2 { position: absolute; translate: -50% -100%; align-items: center; } .tag2 .nm { font-size: 19px; } .tag2 .far { font-size: 15px; color: #b9c3b5; } .tag2.mate .nm { color: #a9dcea; }
+.fields { flex-direction: row; margin-top: 6px; } .field { margin-right: 14px; } .field > Label { font-size: 15px; color: #b9c3b5; margin-bottom: 3px; }
+.field TextField { margin: 0; padding: 0; width: 200px; height: 42px; } .field.host TextField { width: 250px; }
+.field .unity-base-text-field__input { background-color: #2d3b35; border-width: 1px; border-color: #64796f; border-radius: 2px; padding: 5px 10px 3px; margin: 0; color: #ece7d8; font-size: 21px; -unity-text-align: middle-left; --unity-cursor-color: #ece7d8; --unity-selection-color: rgba(231, 225, 207, .35); }
+.field .unity-base-text-field__input:hover { border-color: #b9c3b5; } .field TextField:focus .unity-base-text-field__input { border-color: #e7e1cf; background-color: #33433c; } .field .unity-text-element { color: #ece7d8; padding: 0; margin: 0; }
+.crew { width: 400px; } .crew .sum { margin-top: 4px; } .crew .who2 { flex-direction: row; align-items: center; padding: 6px 0; border-bottom-width: 1px; border-color: #5d7268; } .crew .who2 .a { font-size: 19px; flex-grow: 1; } .crew .who2 .b { font-size: 15px; color: #b9c3b5; } .crew .who2.own .a { color: #a9dcea; } .crew .left { font-size: 26px; margin: 12px 0 4px; }
+.load .btn { align-self: center; margin-top: 26px; }

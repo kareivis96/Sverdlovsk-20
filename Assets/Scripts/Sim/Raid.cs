@@ -48,7 +48,7 @@ namespace S20.Sim
         public override void Noise(double x, double y, double R, Ent src) { Ai.HearNoise(this, x, y, R, src); pings.Add((x, y, t)); }
         protected override void OnNpcHurt(Npc n, Hurt o) => Ai.Hurt(this, n, o);
         protected override void Footfall(Player p, double R) => Ai.HearSteps(this, p, R);
-        public override void Shoot(Ent e, ItemDef w, double x, double y, double z, double yaw, double pitch, double spread, double dmg, double pen, double kickP = 0, double kickY = 0) { base.Shoot(e, w, x, y, z, yaw, pitch, spread, dmg, pen, kickP, kickY); if (e is Npc) { pings.Add((e.x, e.y, t)); if (rng.Chance(0.2)) Ai.HearNoise(this, e.x, e.y, w.noise * 0.5, e); } }
+        public override void Shoot(Ent e, ItemDef w, double x, double y, double z, double yaw, double pitch, double spread, double dmg, double pen, double kickP = 0, double kickY = 0, uint luck = 0) { base.Shoot(e, w, x, y, z, yaw, pitch, spread, dmg, pen, kickP, kickY, luck); if (e is Npc) { pings.Add((e.x, e.y, t)); if (rng.Chance(0.2)) Ai.HearNoise(this, e.x, e.y, w.noise * 0.5, e); } }
 
         protected override void Update(double dt)
         {
@@ -96,10 +96,23 @@ namespace S20.Sim
                 if (a.kind == "volt") { a.phase -= dt; if (a.phase <= 0) { a.phase = 1.7; Emit(new Ev { t = "zap", x = a.x, y = a.y, r = a.r }); if (d < a.r + 0.3) Damage(p, 38, new Hurt { kind = "anom" }); } continue; }
                 if (d > a.r + 0.2) continue;
                 Damage(p, (a.kind == "steam" ? 24 : a.kind == "plumb" ? 15 : 7) * dt, new Hurt { kind = "anom" });
-                if (a.kind == "groove") p.slow = 0.25;
-                if (a.kind == "plumb" && p.roll == null) { double k = 3.4 * dt * (1 - st.anom * 0.6); p.x += (a.x - p.x) / (d + 0.1) * k; p.y += (a.y - p.y) / (d + 0.1) * k; }
                 if (a.snd == 0 || t - a.snd > 0.6) { a.snd = t; Emit(new Ev { t = "burnin", x = a.x, y = a.y, kind = a.kind }); }
             }
+        }
+        /// <summary>«Отвес» тянет к середине, «Заевшая пластинка» не даёт бежать.</summary>
+        protected override void Drag(Player p, double dt)
+        {
+            foreach (var a in anoms)
+            {
+                if (a.kind != "groove" && a.kind != "plumb" || Math.Abs(a.x - p.x) > a.r + 0.2) continue; double d = U.Dist(a, p); if (d > a.r + 0.2) continue;
+                if (a.kind == "groove") p.slow = 0.25; else if (p.roll == null) { double k = 3.4 * dt * (1 - p.st.anom * 0.6); p.x += (a.x - p.x) / (d + 0.1) * k; p.y += (a.y - p.y) / (d + 0.1) * k; }
+            }
+        }
+        /// <summary>В какой области игрок и какая аномалия рядом: то, что показывает экран.</summary>
+        internal void Sense(Player p)
+        {
+            p.area = map.areas.Find(a => U.Dist(a, p) < a.r); if (p.area != null) p.area.visited = true; p.anomaly = null; foreach (var a in anoms) if (U.Dist(a, p) < a.r + 3.5) p.anomaly = a.kind;
+            var e = exits.Find(x => U.Dist(x, p) < x.r); if (e == null) p.exit = null; else if (p.exit?.e != e) p.exit = new ExitState { e = e }; if (p.exit != null) p.exit.block = ExitBlock(e, p);
         }
         public static string AnomalyName(string k) => k == "steam" ? "Накипь" : k == "volt" ? "Трансформатор" : k == "plumb" ? "Отвес" : "Заевшая пластинка";
         /// <summary>Выходы без рюкзака и без брони открыты с начала рейда, остальные через пять минут.</summary>
@@ -116,7 +129,7 @@ namespace S20.Sim
         void Reveal(Player p, double dt)
         {
             var c = p.open; if (c == null || c.searched) return; c.revT += dt; if (c.revT < REVEAL) return; c.revT = 0;
-            var it = c.grid.items.Find(o => o.hid); if (it != null) { it.hid = false; c.stamp++; Emit(new Ev { t = "reveal", tier = it.d.tier }); }
+            var it = c.grid.items.Find(o => o.hid); if (it != null) { it.hid = false; c.stamp++; Emit(new Ev { t = "reveal", who = p.id, tier = it.d.tier }); }
             if (!c.grid.items.Any(o => o.hid)) { c.searched = true; c.stamp++; if (c.note >= 0) GiveNote(p, c); }
         }
         void GiveNote(Player p, Cont c) { int i = c.note; c.note = -1; if (!p.p.notes.Contains(i)) { p.p.notes.Add(i); p.run.notes++; Emit(new Ev { t = "note", who = p.id, i = i, title = Data.notes[i].t }); } }
@@ -133,13 +146,21 @@ namespace S20.Sim
         public override Near Nearest(Player p)
         {
             Mark bm = null; Cont bc = null; double best = double.PositiveInfinity;
-            foreach (var m in marks) { double k = Gaze(p, m, Ground(m.x, m.y) + 0.2, 0.3); if (k - 0.3 < best) { best = k - 0.3; bm = m; } }
+            foreach (var m in marks) { if (m.who != p.id) continue; double k = Gaze(p, m, Ground(m.x, m.y) + 0.2, 0.3); if (k - 0.3 < best) { best = k - 0.3; bm = m; } }
             foreach (var c in conts) { if (Math.Abs(c.x - p.x) > 4 || Math.Abs(c.y - p.y) > 4) continue; double h = Data.contSize.TryGetValue(c.type, out var z) ? z[2] : 0.3, k = Gaze(p, c, ZOf(c) + h * 0.6, h > 1 ? 0.45 : 0.3); if (k < best) { best = k; bc = c; } }
             if (double.IsInfinity(best)) return null; return bc != null ? new Near { kind = "cont", cont = bc, label = bc.name, empty = bc.searched && bc.grid.items.Count == 0 } : new Near { kind = "mark", mark = bm, label = Data.items[bm.item].name };
         }
-        public Res Interact(Player p)
+        public Res Interact(Player p) => Interact(p, Nearest(p));
+        /// <summary>То же, но предмет выбрал клиент: kind это cont, mark или exit. Сервер проверяет, что до него можно дотянуться.</summary>
+        public Res Interact(Player p, string kind, int id)
         {
-            var n = Nearest(p); if (n == null) return Leave(p);
+            if (kind == "exit") return Leave(p); Near n = null; bool Close(Pt o) => U.Dist(o, p) < 4.5;
+            if (kind == "cont") { var c = conts.Find(q => q.id == id); if (c != null && Close(c)) n = new Near { kind = "cont", cont = c }; } else if (kind == "mark") { var m = marks.Find(q => q.id == id && q.who == p.id); if (m != null && Close(m)) n = new Near { kind = "mark", mark = m }; }
+            return n == null ? Res.Err("Предмета уже нет") : Interact(p, n);
+        }
+        Res Interact(Player p, Near n)
+        {
+            if (n == null) return Leave(p);
             if (n.kind == "mark") { if (Inv.Give(p.p.Bags(Data.items[n.mark.item]), n.mark.item, 1) > 0) return Res.Err("В рюкзаке нет места"); marks.Remove(n.mark); Emit(new Ev { t = "pickup", who = p.id, id = n.mark.item }); return Res.Ok(); }
             var c = n.cont;
             if (c.type == "art") { var it = c.grid.items.FirstOrDefault(); if (it != null && Inv.Give(p.p.Bags(it.d), it.id, 1) > 0) return Res.Err("В рюкзаке нет места"); conts.Remove(c); if (it != null) Emit(new Ev { t = "pickup", who = p.id, id = it.id }); return Res.Ok(); }
@@ -149,7 +170,7 @@ namespace S20.Sim
 
         protected override void OnNpcDeath(Npc n, Hurt o)
         {
-            Emit(new Ev { t = "death", who = n.id, x = n.x, y = n.y, type = n.type, dx = o.dx, dy = o.dy });
+            Emit(new Ev { t = "death", who = n.id, x = n.x, y = n.y, type = n.type, dx = o.dx, dy = o.dy, by = o.src?.id });
             var b = Data.bodies[n.d.loot]; var list = Data.RollBody(rng, n.d.loot); string fit = n.d.outfit ?? ""; bool sci = fit.Contains("merc3") || fit.Contains("curator");
             if (n.gun != null) { if (n.kit?.gun != null || rng.Chance(b.gun)) list.Insert(0, new Roll { id = n.gunId }); int at = U.Clamp(Data.RollTier(rng, n.d.tier - 0.5), 1, 5); list.Add(new Roll { id = "ammo" + n.gun.cal + "_" + at, n = rng.Int(8, Math.Min(40, Data.items["ammo" + n.gun.cal + "_1"].stack)) }); }
             if (n.kit != null) { if (n.kit.armor != null) list.Insert(0, new Roll { id = n.kit.armor }); if (n.kit.pack != null) list.Insert(0, new Roll { id = n.kit.pack }); }
@@ -166,9 +187,21 @@ namespace S20.Sim
         }
         public override void OnPlayerDeath(Player p, Hurt o)
         {
-            var pr = p.p; double lostValue = Carried(pr); Strip(pr); p.open = null;
-            string by = o.kind == "infect" ? "заражение" : o.kind == "anom" ? "аномалия" : o.kind == "burn" ? "ожоги" : o.kind == "fall" ? "падение" : o.kind == "repeat" ? "Повтор" : (o.src as Npc)?.d.name ?? "неизвестно";
-            Emit(new Ev { t = "playerdeath", who = p.id, x = p.x, y = p.y }); Finish(p, "dead", null, by, lostValue);
+            var pr = p.p; double lostValue = Carried(pr); if (multi) Corpse(p); Strip(pr); p.open = null;
+            string by = o.kind == "infect" ? "заражение" : o.kind == "anom" ? "аномалия" : o.kind == "burn" ? "ожоги" : o.kind == "fall" ? "падение" : o.kind == "repeat" ? "Повтор" : (o.src as Npc)?.d.name ?? (o.src as Player)?.nick ?? "неизвестно";
+            if (o.src is Player k && k != p) { k.run.kills++; k.p.kills++; Emit(new Ev { t = "kill", who = k.id, name = p.nick, tier = 5 }); }
+            Emit(new Ev { t = "playerdeath", who = p.id, x = p.x, y = p.y, dx = o.dx, dy = o.dy }); Finish(p, "dead", null, by, lostValue);
+        }
+        /// <summary>В общем рейде вещи погибшего остаются при теле, их может забрать любой.</summary>
+        void Corpse(Player p)
+        {
+            var list = new List<Item>(); foreach (var s in Profile.SLOTS) { var it = p.p.equip[s]; if (it == null) continue; var o = it.Copy(); o.r = 0; if (it.grid != null) { list.AddRange(it.grid.items); o.grid = new Grid(it.grid.w, it.grid.h); } list.Add(o); }
+            list.AddRange(p.p.pockets.items); if (list.Count == 0) return; list = list.OrderByDescending(o => o.BW * o.BH).ToList();
+            for (int h = 8; h < 60; h += 2)
+            {
+                var g = new Grid(8, h); bool ok = true; foreach (var o in list) { if (!g.FindSpot(o, out int x, out int y, out int r)) { ok = false; break; } g.Place(o, x, y, r); } if (!ok) continue;
+                foreach (var o in list) o.hid = true; conts.Add(new Cont { id = Id(), type = "body", body = p.id, name = p.nick != null ? "Тело игрока " + p.nick : "Сталкер", x = p.x, y = p.y, rot = p.face, grid = g, z = p.z > Ground(p.x, p.y) + 0.12 ? p.z : (double?)null }); return;
+            }
         }
         void Finish(Player p, string result, Exit exit, string by, double lostValue)
         {

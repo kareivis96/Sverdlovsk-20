@@ -16,6 +16,8 @@ namespace S20.Sim
         internal sealed class W
         {
             readonly StringBuilder b = new StringBuilder(); bool first = true;
+            /// <summary>uids: писать номера предметов, они нужны только в сети. noMag: не писать патроны в магазине.</summary>
+            public bool uids, noMag;
             W Sep() { if (!first) b.Append(','); first = false; return this; }
             public W Key(string k) { Sep(); Text(k); b.Append(':'); first = true; return this; }
             public W Open(char c) { Sep(); b.Append(c); first = true; return this; }
@@ -32,11 +34,11 @@ namespace S20.Sim
             }
             public override string ToString() => b.ToString();
         }
-        static void Write(W w, Item it)
+        internal static void Write(W w, Item it)
         {
             if (it == null) { w.Str(null); return; }
             w.Open('{').Key("id").Str(it.id).Key("n").Num(it.n).Key("x").Num(it.x).Key("y").Num(it.y).Key("r").Num(it.r);
-            if (it.mag > 0) w.Key("mag").Num(it.mag).Key("magId").Str(it.magId); if (it.hid) w.Key("hid").Num(1); if (it.fold) w.Key("fold").Num(1);
+            if (w.uids) w.Key("u").Str(it.uid); if (it.mag > 0 && !w.noMag) w.Key("mag").Num(it.mag).Key("magId").Str(it.magId); if (it.hid) w.Key("hid").Num(1); if (it.fold) w.Key("fold").Num(1);
             if (it.grid != null) { w.Key("items"); Write(w, it.grid); }
             w.Close('}');
         }
@@ -45,10 +47,18 @@ namespace S20.Sim
 
         public static string ToJson(Profile p)
         {
-            var w = new W(); w.Open('{').Key("v").Num(VERSION).Key("money").Num(p.money).Key("energy").Num(p.energy).Key("energyAt").Num(p.energyAt).Key("bench").Num(p.bench);
-            w.Key("stash"); Write(w, p.stash); w.Key("pockets"); Write(w, p.pockets);
-            w.Key("equip").Open('{'); foreach (var s in Profile.SLOTS) { w.Key(s); Write(w, p.equip[s]); } w.Close('}');
+            var w = new W(); w.Open('{').Key("v").Num(VERSION); w.Key("stash"); Write(w, p.stash); Bags(w, p); Stats(w, p); return w.Close('}').ToString();
+        }
+        /// <summary>То, что на игроке: снаряжение, карманы, быстрые слоты.</summary>
+        internal static void Bags(W w, Profile p)
+        {
+            w.Key("pockets"); Write(w, p.pockets); w.Key("equip").Open('{'); foreach (var s in Profile.SLOTS) { w.Key(s); Write(w, p.equip[s]); } w.Close('}');
             w.Key("quick").Open('['); foreach (var q in p.quick) w.Str(q); w.Close(']');
+        }
+        /// <summary>Деньги, ремесло, наряды, счётчики.</summary>
+        internal static void Stats(W w, Profile p)
+        {
+            w.Key("money").Num(p.money).Key("energy").Num(Math.Round(p.energy, 3)).Key("energyAt").Num(Math.Round(p.energyAt)).Key("bench").Num(p.bench);
             w.Key("craft"); Write(w, p.craft);
             w.Key("notes").Open('['); foreach (int i in p.notes) w.Num(i); w.Close(']');
             if (p.lost != null) w.Key("lost").Open('{').Key("gun").Str(p.lost.gun).Key("armor").Str(p.lost.armor).Key("pack").Str(p.lost.pack).Close('}');
@@ -56,7 +66,6 @@ namespace S20.Sim
             w.Key("done").Open('{'); foreach (var d in p.done) w.Key(d.Key).Num(d.Value); w.Close('}');
             w.Key("offer").Open('['); foreach (var o in p.offer) w.Str(o); w.Close(']');
             w.Key("raids").Num(p.raids).Key("outs").Num(p.outs).Key("deaths").Num(p.deaths).Key("kills").Num(p.kills).Key("earned").Num(p.earned);
-            return w.Close('}').ToString();
         }
 
         /* ---------- Чтение: незнакомые предметы пропускаются, остальное ложится как лежало ---------- */
@@ -67,13 +76,13 @@ namespace S20.Sim
             if (j?.arr != null) { double s = 0; foreach (var e in j.arr) s += Refund(e); return s; } if (j?.obj == null) return 0;
             return (GONE.TryGetValue(j.S("id") ?? "", out double v) ? v * j.I("n", 1) : 0) + Refund(j["items"]);
         }
-        static Item ReadItem(J j)
+        internal static Item ReadItem(J j)
         {
             string id = j?.S("id"); if (id == null || !Data.items.TryGetValue(id, out var d)) return null;
             var it = new Item(id, U.Clamp(j.I("n", 1), 1, d.stack)) { x = j.I("x"), y = j.I("y"), r = j.I("r") != 0 ? 1 : 0, hid = j.I("hid") != 0 }; string m = j.S("magId");
             if (m != null && Data.items.ContainsKey(m) && d.mag > 0) { it.mag = U.Clamp(j.I("mag"), 0, d.mag); it.magId = it.mag > 0 ? m : null; }
             if (it.grid != null) { ReadGrid(it.grid, j["items"]); it.fold = j.I("fold") != 0 && it.CanFold; }
-            return it;
+            it.uid = j.S("u") ?? it.uid; return it;
         }
         internal static void ReadGrid(Grid g, J j)
         {
@@ -87,18 +96,25 @@ namespace S20.Sim
         public static Profile FromJson(J j)
         {
             if (j?.obj == null || !j.Has("equip") || !j.Has("stash")) throw new FormatException("это не профиль игры");
-            var p = new Profile { money = j.N("money"), energy = j.N("energy"), energyAt = Math.Min(j.N("energyAt"), U.Now()), bench = U.Clamp(j.I("bench", 1), 1, 5), raids = j.I("raids"), outs = j.I("outs"), deaths = j.I("deaths"), kills = j.I("kills"), earned = j.N("earned") };
-            p.money += Refund(j["stash"]) + Refund(j["pockets"]); foreach (var s in Profile.SLOTS) p.money += Refund(j["equip"][s]);
-            ReadGrid(p.stash, j["stash"]); ReadGrid(p.pockets, j["pockets"]);
-            foreach (var s in Profile.SLOTS) { var it = ReadItem(j["equip"][s]); if (it != null) { it.x = it.y = it.r = 0; it.fold = false; p.equip[s] = it; } }
+            var p = new Profile(); ReadStats(p, j); p.money += Refund(j["stash"]) + Refund(j["pockets"]); foreach (var s in Profile.SLOTS) p.money += Refund(j["equip"][s]);
+            ReadGrid(p.stash, j["stash"]); ReadBags(p, j); return p;
+        }
+        /// <summary>Кладёт прочитанное в новые сетки, прежние вещи на игроке заменяются целиком.</summary>
+        internal static void ReadBags(Profile p, J j)
+        {
+            p.pockets = new Grid(p.pockets.w, p.pockets.h); ReadGrid(p.pockets, j["pockets"]);
+            foreach (var s in Profile.SLOTS) { var it = ReadItem(j["equip"]?[s]); if (it != null) { it.x = it.y = it.r = 0; it.fold = false; } p.equip[s] = it; }
             p.quick = new string[Profile.QUICK_MAX]; var q = j["quick"]; for (int i = 0; q?.arr != null && i < Math.Min(p.quick.Length, q.Count); i++) if (q[i].str != null && Data.items.ContainsKey(q[i].str)) p.quick[i] = q[i].str;
-            ReadMap(p.craft, j["craft"]); // «wear» из старых записей больше не нужен: ветки ношения нет
+        }
+        internal static void ReadStats(Profile p, J j)
+        {
+            p.money = j.N("money"); p.energy = j.N("energy"); p.energyAt = Math.Min(j.N("energyAt"), U.Now()); p.bench = U.Clamp(j.I("bench", 1), 1, 5); p.raids = j.I("raids"); p.outs = j.I("outs"); p.deaths = j.I("deaths"); p.kills = j.I("kills"); p.earned = j.N("earned");
+            p.craft.Clear(); p.active.Clear(); p.done.Clear(); p.lost = null; ReadMap(p.craft, j["craft"]); // «wear» из старых записей больше не нужен: ветки ношения нет
             p.notes.Clear(); if (j.Has("notes")) foreach (var e in j["notes"].arr) if (e.num >= 0 && e.num < Data.notes.Count && !p.notes.Contains((int)e.num)) p.notes.Add((int)e.num);
             var l = j["lost"]; if (l?.obj != null) p.lost = new LostKit { gun = Known(l.S("gun")) ?? "pm_1", armor = Known(l.S("armor")), pack = Known(l.S("pack")) };
             if (j.Has("active")) foreach (var e in j["active"].arr) if (Data.quests.ContainsKey(e.S("id") ?? "")) p.active.Add(new QuestState { id = e.S("id"), prog = e.I("prog") });
             if (j.Has("done")) foreach (var e in j["done"].obj) if (Data.quests.ContainsKey(e.k)) p.done[e.k] = (int)e.v.num;
             p.offer.Clear(); if (j.Has("offer")) foreach (var e in j["offer"].arr) if (e.str != null && Data.quests.ContainsKey(e.str)) p.offer.Add(e.str);
-            return p;
         }
         static string Known(string id) => id != null && Data.items.ContainsKey(id) ? id : null;
     }
@@ -107,6 +123,8 @@ namespace S20.Sim
     public sealed class FileStore : IStore
     {
         readonly string dir; public string Error { get; private set; }
+        /// <summary>Писать профили в стороне от игры. Нужно общему серверу: диск не должен задерживать рейд.</summary>
+        public bool background;
         public FileStore(string dir) { this.dir = dir; }
         string Path(string id) => System.IO.Path.Combine(dir, id + ".json");
         public bool Has(string id) => File.Exists(Path(id)) || File.Exists(Path(id) + ".bak");
@@ -132,7 +150,7 @@ namespace S20.Sim
 
         public Profile Load(string id)
         {
-            string f = Path(id);
+            if (background) Flush(); string f = Path(id);
             foreach (var path in new[] { f, f + ".bak" })
             {
                 if (!File.Exists(path)) continue;
@@ -141,12 +159,13 @@ namespace S20.Sim
             }
             return null;
         }
-        public void Save(string id, Profile p)
+        public void Save(string id, Profile p) { string text = SaveFormat.ToJson(p); if (background) queue = queue.ContinueWith(_ => Save(id, text), TaskScheduler.Default); else Save(id, text); }
+        void Save(string id, string text)
         {
             string f = Path(id), tmp = f + ".tmp";
             try
             {
-                Directory.CreateDirectory(dir); File.WriteAllText(tmp, SaveFormat.ToJson(p));
+                Directory.CreateDirectory(dir); File.WriteAllText(tmp, text);
                 if (File.Exists(f)) File.Replace(tmp, f, f + ".bak"); else File.Move(tmp, f);
                 Error = null;
             }

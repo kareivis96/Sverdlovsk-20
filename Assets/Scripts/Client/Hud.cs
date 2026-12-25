@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using S20.Sim;
+using S20.Sim.Net;
 using UnityEngine;
 using UnityEngine.UIElements;
 using static S20.Client.Ui;
@@ -19,16 +20,16 @@ namespace S20.Client
         sealed class News { public VisualElement e; public float left; public bool out_; }
         sealed class Dmg { public string who; public double x, y, z, v; public float t; public Label e; }
         const float CW = 480, SPAN = 150, MINI = 200;
-        public readonly VisualElement root; readonly VisualElement cmpB, mini, sheet, meIcon, timer, news, banner, buffs, hp, st, wt, slots, ammo, prompt, prog, progK, progBar, exit, flo, arcs, toasts, vig, top, quests, zone, fps; readonly Label hpn, progT; readonly List<(VisualElement e, float b)> marks = new List<(VisualElement, float)>(); readonly Dictionary<string, Label> areaLb = new Dictionary<string, Label>(); public Settings set; float fpsT; int fpsN; readonly Signs miniSigns, cmpSigns;
-        readonly Dictionary<string, object> cache = new Dictionary<string, object>(); readonly List<News> list = new List<News>(), tl = new List<News>(); readonly Dictionary<string, (VisualElement e, VisualElement bar)> plates = new Dictionary<string, (VisualElement, VisualElement)>(); readonly List<Dmg> dmg = new List<Dmg>(); readonly List<Arc> hits = new List<Arc>(); float banT; public TopoMap topo; RaidRoom room; Room any;
+        public readonly VisualElement root; readonly VisualElement cmpB, mini, sheet, meIcon, timer, news, banner, buffs, hp, st, wt, slots, ammo, prompt, prog, progK, progBar, exit, flo, arcs, toasts, vig, top, quests, zone, fps, link; readonly Label hpn, progT; readonly List<(VisualElement e, float b)> marks = new List<(VisualElement, float)>(); readonly Dictionary<string, Label> areaLb = new Dictionary<string, Label>(); public Settings set; float fpsT; int fpsN; readonly Signs miniSigns, cmpSigns;
+        readonly Dictionary<string, object> cache = new Dictionary<string, object>(); readonly List<News> list = new List<News>(), tl = new List<News>(); readonly Dictionary<string, (VisualElement e, VisualElement bar)> plates = new Dictionary<string, (VisualElement, VisualElement)>(); readonly Dictionary<string, (VisualElement e, Label nm, Label far)> tags = new Dictionary<string, (VisualElement, Label, Label)>(); readonly List<Dmg> dmg = new List<Dmg>(); readonly List<Arc> hits = new List<Arc>(); float banT; public TopoMap topo; RaidRoom room; Room any;
 
         readonly Crosshair cross; readonly HitMark mark; readonly Reticle glass; float sprintA;
         public Hud(VisualElement host, Settings set)
         {
             var strip = Div("cmp"); for (int b = 0; b < 360; b += 5) { bool big = b % 45 == 0, mid = b % 15 == 0; var t = Div("tick"); t.style.width = big ? 2 : 1; t.style.height = big ? 9 : mid ? 7 : 4; strip.Add(t); marks.Add((t, b)); if (mid) { var l = H(big ? new[] { "С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ" }[b / 45] : b + "", big ? b == 0 ? "big north" : "big" : null); strip.Add(l); marks.Add((l, b)); } }
             strip.Add(Div("needle")); cmpB = Div("cmp-b"); foreach (var k in Data.areaKeys) { var l = H(Data.areas[k].@short, "lb"); areaLb[k] = l; cmpB.Add(l); } zone = Div("zone"); quests = Div("quests sh"); fps = H("", "fps sh"); top = Div("top", strip, cmpB, zone); cmpSigns = new Signs(cmpB, 18); sheet = Div(null); sheet.style.position = Position.Absolute; meIcon = Glyph("arrow", "#b5341c", "me"); var inn = Div("mini-in", sheet); mini = Div("mini", inn); miniSigns = new Signs(inn, 20); inn.Add(meIcon); meIcon.Put(MINI / 2, MINI * .6f);
-            hp = Div("hp"); st = Div("st"); hpn = H("100"); wt = Div("wt sh"); buffs = Div(null); vig = Div("fill"); vig.style.backgroundImage = new StyleBackground(Vignette()); vig.style.opacity = 0; progT = H(""); progBar = Div(null); var pb = Div("pb", progBar); progK = Div("row"); prog = Div("prog sh", progT, pb, progK); exit = Div("egress"); slots = Div("slots sh"); timer = Div("timer"); news = Div("news"); banner = Div("banner sh"); ammo = Div("ammo sh"); prompt = Div("prompt"); flo = Div("fill sh"); arcs = Div("fill"); toasts = Div("toasts"); this.set = set; cross = new Crosshair(set); mark = new HitMark(); glass = new Reticle();
-            root = Div("fill", glass, cross, mark, vig, flo, top, fps, Div("right", mini, timer, quests), news, banner, arcs, Div("bl sh", buffs, Div("bar", Glyph("hp"), Div("track", hp), hpn), Div("bar", Glyph("stam"), Div("track thin", st), Div(null)), wt), Div("bc", exit, prog, slots), ammo, prompt); host.Add(root, toasts); root.Q(className: "bar").style.marginTop = 10;
+            link = Div("link"); link.Show(false); hp = Div("hp"); st = Div("st"); hpn = H("100"); wt = Div("wt sh"); buffs = Div(null); vig = Div("fill"); vig.style.backgroundImage = new StyleBackground(Vignette()); vig.style.opacity = 0; progT = H(""); progBar = Div(null); var pb = Div("pb", progBar); progK = Div("row"); prog = Div("prog sh", progT, pb, progK); exit = Div("egress"); slots = Div("slots sh"); timer = Div("timer"); news = Div("news"); banner = Div("banner sh"); ammo = Div("ammo sh"); prompt = Div("prompt"); flo = Div("fill sh"); arcs = Div("fill"); toasts = Div("toasts"); this.set = set; cross = new Crosshair(set); mark = new HitMark(); glass = new Reticle();
+            root = Div("fill", glass, cross, mark, vig, flo, top, link, fps, Div("right", mini, timer, quests), news, banner, arcs, Div("bl sh", buffs, Div("bar", Glyph("hp"), Div("track", hp), hpn), Div("bar", Glyph("stam"), Div("track thin", st), Div(null)), wt), Div("bc", exit, prog, slots), ammo, prompt); host.Add(root, toasts); root.Q(className: "bar").style.marginTop = 10;
         }
         static Texture2D Vignette() { const int n = 128; var t = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp }; var c = new Color[n * n]; for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) { float u = (x + .5f) / n * 2 - 1, v = (y + .5f) / n * 2 - 1, d = Mathf.Sqrt(u * u + v * v) / 1.414f; c[y * n + x] = new Color(.43f, .08f, .03f, Mathf.Clamp01((d - .45f) / .55f) * .75f); } t.SetPixels(c); t.Apply(); return t; }
 
@@ -37,7 +38,7 @@ namespace S20.Client
         public void Load(Room r)
         {
             any = r; room = r as RaidRoom; if (topo != null) UnityEngine.Object.Destroy(topo.tex); topo = null; top.Show(room != null); mini.Show(room != null); timer.Show(room != null); zone.Clear(); if (room != null) { topo = new TopoMap(r.map); float s = (float)r.map.size * MINI / 104f; sheet.style.width = sheet.style.height = s; sheet.style.backgroundImage = new StyleBackground(topo.tex); }
-            cache.Clear(); foreach (var p in plates.Values) p.e.RemoveFromHierarchy(); plates.Clear(); foreach (var d in dmg) d.e.RemoveFromHierarchy(); dmg.Clear(); arcs.Clear(); hits.Clear(); news.Clear(); list.Clear(); banner.RemoveFromClassList("on"); lastArea = null; exit.Show(false); prompt.Show(false); prog.Show(false);
+            cache.Clear(); link.Show(false); foreach (var q in tags.Values) q.e.RemoveFromHierarchy(); tags.Clear(); foreach (var p in plates.Values) p.e.RemoveFromHierarchy(); plates.Clear(); foreach (var d in dmg) d.e.RemoveFromHierarchy(); dmg.Clear(); arcs.Clear(); hits.Clear(); news.Clear(); list.Clear(); banner.RemoveFromClassList("on"); lastArea = null; exit.Show(false); prompt.Show(false); prog.Show(false);
         }
         bool Diff(string k, object v) { if (cache.TryGetValue(k, out var o) && Equals(o, v)) return false; cache[k] = v; return true; }
         string lastArea;
@@ -45,7 +46,7 @@ namespace S20.Client
         public void Frame(Player me, double yaw, View view, float dt)
         {
             var p = me.p; var d = me.st; if (d == null) return; float W = root.resolvedStyle.width, Hh = root.resolvedStyle.height; Vector2 At(double x, double y, double h, out bool ok) { var q = view.Project(x, y, h); ok = q.z > 0; return new Vector2(q.x * W, q.y * Hh); }
-            if (room != null) { Compass(me, yaw); Mini(me, yaw); } if (set.fps) { fpsN++; if ((fpsT += Time.unscaledDeltaTime) > .5f) { ((Label)fps).text = Mathf.RoundToInt(fpsN / fpsT) + " к/с"; fpsT = 0; fpsN = 0; } }
+            if (room != null) { Compass(me, yaw); Mini(me, yaw); } if (set.fps) { fpsN++; if ((fpsT += Time.unscaledDeltaTime) > .5f) { ((Label)fps).text = Mathf.RoundToInt(fpsN / fpsT) + " к/с" + (ping != null ? $", {ping}" : ""); fpsT = 0; fpsN = 0; } }
             if (Diff("hp", (int)Math.Ceiling(me.hp))) { int v = (int)Math.Ceiling(Math.Max(0, me.hp)); hp.Pct(v / 100.0); hpn.text = v + ""; hp.EnableInClassList("low", v < 30); vig.style.opacity = v < 45 ? (45 - v) / 45f : 0; } if (Diff("st", (int)me.stam)) st.Pct(me.stam / 100);
             if (Diff("wt", Num(d.weight) + Num(d.cap))) { wt.Clear(); wt.Add(Glyph("weight"), T($"{Num(d.weight)} / {Num(d.cap)} кг")); wt.EnableInClassList("bad", d.over > 0); }
             if (Diff("buffs", string.Join("|", me.buffs.Select(b => b.id + Math.Ceiling(b.t))) + (me.heal != null) + (me.burn > 0))) { buffs.Clear(); if (me.heal != null) buffs.Add(Div("buff", Glyph("hp"), T("лечение"))); if (me.burn > 0) buffs.Add(Div("buff bad", Glyph("siren"), T("горите, перевяжитесь"))); foreach (var b in me.buffs) buffs.Add(Div("buff", Img(Icon(b.id), "gl"), T(string.Join(", ", BuffText(b.buff)) + "  " + Clock(b.t)))); }
@@ -56,6 +57,31 @@ namespace S20.Client
             if (Diff("quests", string.Join(",", p.active.Select(a => a.id + p.QuestProgress(a))))) { quests.Clear(); foreach (var a in p.active) { var q = Data.quests[a.id]; int n = p.QuestProgress(a); quests.Add(Div(n >= q.n ? "done" : null, H($"{n}/{q.n}", "k"), H(q.title))); } }
             if (room != null) Raid(me); Marks(me, yaw, view, dt, At);
             for (int i = list.Count - 1; i >= 0; i--) { var n = list[i]; n.left -= dt; if (n.left <= 0 && !n.out_) { n.out_ = true; n.e.AddToClassList("out"); } if (n.left < -.4f) { n.e.RemoveFromHierarchy(); list.RemoveAt(i); } } if (banT > 0 && (banT -= dt) <= 0) banner.RemoveFromClassList("on");
+        }
+        string ping; float quiet;
+        /// <summary>Строка о связи и сборе в рейд. В одиночной игре её нет.</summary>
+        public void Net(NetClient net, Room r, float dt)
+        {
+            string text = null; bool bad = false; ping = net != null ? $"{Math.Max(1, Math.Round(net.Ping * 1000))} мс" : null; quiet = net != null && net.world.Stalled ? quiet + dt : 0;
+            if (net == null) { } else if (net.Lost) { text = "Связь с сервером потеряна, подключаемся снова"; bad = true; } else if (quiet > .3f) { text = "Сервер не отвечает"; bad = true; }
+            else if (r is RaidRoom) { if (!net.world.run) text = "Ждём остальных"; }
+            else if (net.queue.until >= 0)
+            {
+                var q = net.queue; string left = Clock(Math.Max(0, q.until - Time.realtimeSinceStartupAsDouble)); int at = q.list.FindIndex(o => o.nick == net.nick);
+                text = q.me ? at >= Sim.Net.Net.SEATS ? $"Рейд уходит через {left}, но мест в нём уже нет. Вы в следующем" : $"Рейд уходит через {left}, записано {Math.Min(q.list.Count, Sim.Net.Net.SEATS)} из {Sim.Net.Net.SEATS}" : $"Собираются в рейд: {string.Join(", ", q.list.Select(o => o.nick))}. Уходят через {left}, запись у гермодвери";
+            }
+            if (!Diff("link", text)) return; link.Show(text != null); link.Clear(); if (text != null) link.Add(H(text)); link.EnableInClassList("bad", bad); link.EnableInClassList("hall", !(r is RaidRoom));
+        }
+        /// <summary>Имена: в баре у всех, кто рядом и на виду, в рейде только у своего отряда, зато сквозь стены.</summary>
+        void Tags(Player me, View view, Place At)
+        {
+            foreach (var p in any.players.Values)
+            {
+                bool on = p != me && !p.gone && p.nick != null; double D = 0; Vector2 q = default; if (on) { D = U.Dist(p, me); on = room != null ? p.mate : D < 22 && view.Sees(p.id); } if (on) { q = At(p.x, p.y, p.z + (p.dead ? .7 : U.Lerp(2.02, 1.5, p.crouch)), out bool front); on = front; }
+                bool have = tags.TryGetValue(p.id, out var g); if (!on) { if (have) g.e.Show(false); continue; } if (!have) { var nm = H("", "nm"); var far = H("", "far"); g = (Div("tag2", nm, far), nm, far); tags[p.id] = g; flo.Add(g.e); }
+                string text = p.nick + (p.dead ? ", погиб" : p.online ? "" : ", нет связи"), d = room != null && D > 12 ? Math.Round(D) + " м" : ""; if (g.nm.text != text) g.nm.text = text; if (g.far.text != d) g.far.text = d; g.e.Show(true); g.e.EnableInClassList("mate", room != null && !p.dead && p.online); g.e.Put(q.x, q.y);
+            }
+            foreach (var id in tags.Keys.Where(k => !any.players.ContainsKey(k)).ToList()) { tags[id].e.RemoveFromHierarchy(); tags.Remove(id); }
         }
         /// <summary>Подсказки живут и под открытым окном.</summary>
         public void Toasts(float dt) { for (int i = tl.Count - 1; i >= 0; i--) { tl[i].left -= dt; if (tl[i].left <= 0) { tl[i].e.RemoveFromHierarchy(); tl.RemoveAt(i); } } }
@@ -106,7 +132,7 @@ namespace S20.Client
         /// <summary>Полоски над врагами, в которых попали или которые под лучом; числа урона; дуги в сторону стрелявшего.</summary>
         void Marks(Player me, double yaw, View view, float dt, Place At)
         {
-            var live = new HashSet<string>(); if (!me.dead && room != null && set.names) foreach (var n in room.npcs)
+            Tags(me, view, At); var live = new HashSet<string>(); if (!me.dead && room != null && set.names) foreach (var n in room.npcs)
                 { if (n.dead || n.cloak < .4 || !view.Sees(n.id)) continue; double D = U.Dist(n, me); bool aim = view.aimed == n && D < 60 * view.zoom; if (!(n.hurtT < 3) && !aim) continue; var q = At(n.x, n.y, n.z + n.Tall + .28, out bool ok); if (!ok) continue; live.Add(n.id); if (!plates.TryGetValue(n.id, out var g)) { var bar = Div(null); var nm = H(n.d.name); nm.style.color = Tier(n.d.tier); g = (Div("np", nm, Div("t", bar)), bar); plates[n.id] = g; flo.Add(g.e); } g.e.Put(q.x, q.y); g.bar.Pct(n.hp / n.d.hp); }
             foreach (var id in plates.Keys.Where(k => !live.Contains(k)).ToList()) { plates[id].e.RemoveFromHierarchy(); plates.Remove(id); }
             for (int i = dmg.Count - 1; i >= 0; i--) { var d = dmg[i]; d.t += dt; if (d.t > .9f) { d.e.RemoveFromHierarchy(); dmg.RemoveAt(i); continue; } var q = At(d.x, d.y, d.z + .25 + d.t * .7, out bool ok); d.e.Put(q.x, q.y); d.e.style.opacity = ok ? Mathf.Min(1, 2.4f - d.t * 2.6f) : 0; }

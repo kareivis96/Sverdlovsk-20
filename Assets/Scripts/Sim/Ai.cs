@@ -63,7 +63,7 @@ namespace S20.Sim
                 if (d > 4.2 && a > (n.target == e ? 2.4 : n.d.rig == "dog" ? 2.6 : 1.15)) return;
                 if (!Sees(room, n, e)) return; best = e; bestD = d;
             }
-            foreach (var p in room.players.Values) Check(p, sight * (p.fireT < 0.5 ? 1.5 : p.sprint ? 1.15 : U.Lerp(1, 0.7, p.crouch)));
+            foreach (var p in room.players.Values) if (!p.gone) Check(p, sight * (p.fireT < 0.5 ? 1.5 : p.sprint ? 1.15 : U.Lerp(1, 0.7, p.crouch)));
             foreach (var m in room.npcs) if (m != n && m.faction != n.faction && !m.dead && Math.Abs(m.x - n.x) < 12 && Math.Abs(m.y - n.y) < 12) Check(m, 12);
             bd = bestD; return best;
         }
@@ -99,7 +99,7 @@ namespace S20.Sim
                 }
                 else { n.vis = false; n.aware = Math.Max(0, n.aware - 0.06); }
             }
-            if (n.target != null && n.target.dead) { n.target = null; n.state = "return"; n.path = null; }
+            if (n.target != null && (n.target.dead || n.target is Player { gone: true })) { n.target = null; n.state = "return"; n.path = null; }
 
             if (n.target != null) { if (n.gun != null) FightGun(room, n, dt); else FightMelee(room, n, dt); }
             else if (n.state == "alert")
@@ -123,7 +123,7 @@ namespace S20.Sim
         static void Idle(RaidRoom room, Npc n, double dt)
         {
             var r = room.rng;
-            if (n.hunt) { Player b = null; double bd = 1e9; foreach (var p in room.players.Values) { double k = U.Dist(p, n); if (!p.dead && k < bd) { bd = k; b = p; } } if (b != null) { Follow(room, n, b.x, b.y, n.d.speed * 0.75, dt); FaceMove(n, dt, 6); return; } }
+            if (n.hunt) { Player b = null; double bd = 1e9; foreach (var p in room.players.Values) { double k = U.Dist(p, n); if (!p.dead && !p.gone && k < bd) { bd = k; b = p; } } if (b != null) { Follow(room, n, b.x, b.y, n.d.speed * 0.75, dt); FaceMove(n, dt, 6); return; } }
             if (n.queue) { Steer(n, 0, 0, dt); return; }
             if (n.dest != null) { if (Follow(room, n, n.dest.x, n.dest.y, n.d.loop ? 1.3 : n.d.speed * 0.38, dt)) { n.dest = null; n.wait = r.Range(2, 7); } FaceMove(n, dt, 4); return; }
             Steer(n, 0, 0, dt);

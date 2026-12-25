@@ -1,4 +1,5 @@
-// Точка входа: собирает сервер, сцену, звук и интерфейс, каждый кадр читает ввод и отправляет команды.
+// Точка входа: собирает правила, сцену, звук и интерфейс, каждый кадр читает ввод и отправляет команды.
+// Одиночная игра идёт через GameServer в этом же процессе, общая через NetClient. Остальной клиент разницы почти не видит.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -6,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using S20.Sim;
+using S20.Sim.Net;
 using UnityEngine;
 using UnityEngine.UIElements;
 using Cursor = UnityEngine.Cursor;
@@ -20,6 +22,12 @@ namespace S20.Client
         /// <summary>Отдача: сколько ещё осталось дать прицелу, на сколько он уже ушёл и должен вернуться, сколько прошло с выстрела. sway: дрожание рук в прицеле.</summary>
         double kickP, kickY, climbP, climbY, calmT; Vector2 sway; float swayT; public const float MOUSE = .0125f;
         string stamp = "", warned; int tick; float finishT; Summary finish; float settle; VisualElement load; Label tip; PanelSettings panel;
+        /// <summary>Связь с общим сервером. null: одиночная игра.</summary>
+        public NetClient net; public bool Online => net != null; Session local; int hold; bool first; VisualElement stop;
+        /// <summary>Почему закончилась игра по сети. Меню показывает это, пока игрок не подключится снова.</summary>
+        public string netWhy;
+        /// <summary>Картинка стоит: связь оборвалась, и клиент ждёт сервер.</summary>
+        public bool Frozen => net != null && net.Lost;
         public Room Room => ses.room; public RaidRoom Raid => ses.room as RaidRoom; public bool InBar => ses.room.kind == "bar"; public Player Me => ses.me; bool Auto => bot != null && !bot.human; bool Focus => Application.isFocused || bot != null;
         /// <summary>Папка сохранений. Ключ запуска -save задаёт другую: так проверочный запуск не трогает игру пользователя.</summary>
         public static string SaveDir => Other ?? Path.Combine(Application.persistentDataPath, "save");
@@ -31,7 +39,7 @@ namespace S20.Client
         {
             var sw = System.Diagnostics.Stopwatch.StartNew(); bot = Bot.FromArgs(this);
             Data.Load(Resources.Load<TextAsset>("data").text); In.set = set = new Settings(bot != null || Other != null ? "test." : ""); lib = new Lib();
-            store = bot != null ? bot.Store() : new FileStore(SaveDir); server = new GameServer(store); ses = server.Join(ME);
+            store = bot != null ? bot.Store() : new FileStore(SaveDir); server = new GameServer(store); ses = local = server.Join(ME);
             sfx = new Sfx(transform) { set = set }; view = new View(lib, transform) { set = set }; sfx.Indoors = () => view.world?.at != null; MakeUi(); Apply();
             if (bot == null || bot.wantsMenu) ToMenu(); else { if (!bot.wantsBar) server.Command(ME, new Cmd { t = "raid", seed = bot.seed }); Enter(); }
             Debug.Log($"S20: запуск за {sw.ElapsedMilliseconds} мс");
@@ -41,7 +49,7 @@ namespace S20.Client
             Ui.Fonts(); doc = gameObject.AddComponent<UIDocument>(); doc.panelSettings = panel = Instantiate(Resources.Load<PanelSettings>("UI/Panel"));
             var r = doc.rootVisualElement; r.styleSheets.Add(Resources.Load<StyleSheet>("UI/Game")); r.pickingMode = PickingMode.Ignore;
             r.style.position = Position.Absolute; r.style.left = r.style.right = r.style.top = r.style.bottom = 0; if (Ui.body) r.style.unityFontDefinition = new StyleFontDefinition(Ui.body);
-            hud = new Hud(r, set); screens = new Screens(this, r); tip = Ui.T("", "tip"); load = Ui.Div("load", Ui.Plate("Собираем город по памяти"), tip); load.Show(false); r.Add(load); r.Q(className: "toasts").BringToFront();
+            hud = new Hud(r, set); screens = new Screens(this, r); tip = Ui.T("", "tip"); stop = Ui.Btn("Отмена", () => { if (net != null) ToMenu(); }, "sm"); load = Ui.Div("load", Ui.Plate("Собираем город по памяти"), tip, stop); load.Show(false); r.Add(load); r.Q(className: "toasts").BringToFront();
         }
         /// <summary>Применяет и сохраняет настройки.</summary>
         (int w, int h, bool win) fit;
@@ -54,29 +62,72 @@ namespace S20.Client
         public void Apply() { view.calm = !set.shake; set.Video(view); fit = default; Fit(); hud.Refresh(); set.Save(); if (bot != null) bot.Pace(); }
 
         /* ---------- Переходы между меню, баром и рейдом ---------- */
-        /// <summary>Главное меню. Из рейда можно выйти в любой момент: он останавливается и ждёт в меню.</summary>
+        /// <summary>Главное меню. Из одиночного рейда можно выйти в любой момент: он останавливается и ждёт в меню. Общий рейд продолжается, тело остаётся в нём.</summary>
         public void ToMenu()
         {
-            if (Raid != null) server.Command(ME, new Cmd { t = Me.summary != null ? "leave" : "suspend" });
-            inMenu = true; view.Load(new MenuRoom()); sfx.Ambient("menu"); hud.root.Show(false); screens.Open("menu"); if (ses.notice != null) { Say(ses.notice); ses.notice = null; }
+            if (net != null) { var n = net; n.Quit(); Offline(null); return; }
+            if (Raid != null) server.Command(ME, new Cmd { t = Me.summary != null ? "leave" : "suspend" }); Title(played ? "solo" : null);
         }
+        /// <summary>После одиночной игры меню открывается на её странице.</summary>
+        bool played;
+        void Title(string page)
+        {
+            inMenu = true; finish = null; if (!(view.Shown is MenuRoom)) { view.Load(new MenuRoom()); sfx.Ambient("menu"); } hud.root.Show(false); screens.Open("menu", page); if (ses.notice != null) { Say(ses.notice); ses.notice = null; }
+        }
+
+        /* ---------- Общий сервер ---------- */
+        /// <summary>Подключается к серверу. Ник и адрес запоминаются.</summary>
+        public void Connect(string nick, string address)
+        {
+            if (busy || net != null) return; netWhy = null; var name = Net.Nick(nick); if (name == null) netWhy = $"Ник: от {Net.NICK_MIN} до {Net.NICK_MAX} букв и цифр."; else if (!Net.Address(address, out _, out _)) netWhy = "Адрес сервера записывают так: 192.168.0.5 или 192.168.0.5:7979.";
+            if (netWhy != null) { sfx.Ui("no"); screens.Draw(); return; } Net.Address(address, out var host, out int port); set.nick = name; set.host = address.Trim(); if (string.IsNullOrEmpty(set.client)) set.client = Guid.NewGuid().ToString("N"); set.Save();
+            net = new NetClient(name, set.client + (Alias ?? ""), () => line = new SockLink(host, port)) { say = (t, bad) => Say(t, bad) }; first = true; hold = 0; Wait($"Подключаемся к {set.host}");
+        }
+        /// <summary>Последнее соединение. Нужно проверкам: они обрывают его нарочно.</summary>
+        public ILink line;
+        /// <summary>Приставка к метке машины: так на одном компьютере проверяют сразу нескольких игроков.</summary>
+        static string Alias { get { var a = Environment.GetCommandLineArgs(); int i = Array.IndexOf(a, "-nick"); return i >= 0 && i + 1 < a.Length ? a[i + 1] : null; } }
+        void Wait(string title) { busy = true; screens.Close(); hud.root.Show(false); tip.text = Data.tips[UnityEngine.Random.Range(0, Data.tips.Count)]; load.Q<Label>().text = title; stop.Show(net != null); load.Show(true); }
+        /// <summary>Каждый кадр: разбирает почту сервера и ведёт клиента из комнаты в комнату.</summary>
+        void NetFrame()
+        {
+            net.Update(Time.realtimeSinceStartupAsDouble); switch (net.phase)
+            {
+                case NetClient.Phase.Off: Offline(net.why); return;
+                case NetClient.Phase.Load: case NetClient.Phase.Show:
+                    string title = net.Lost ? "Связь потеряна, подключаемся снова" : net.kind == "bar" ? "Открываем бар" : "Собираем город по памяти"; if (hold == 0) { Wait(title); hold = 1; return; } if (net.Lost) load.Q<Label>().text = title;
+                    // Экран загрузки успевает появиться до того, как сцена займёт поток
+                    if (net.phase == NetClient.Phase.Show && ++hold > 3) { ses = net.world.ses; view.Load(Room); net.Shown(); hold = 0; } break;
+                case NetClient.Phase.Play: if (busy && !net.Lost) { load.Show(false); busy = false; Begin(); Arrived(); } break;
+            }
+        }
+        void Arrived()
+        {
+            if (InBar) { if (first) Welcome(); } else if (net.world.now - Me.enterT < 12) Hello(); else hud.Say("window", Raid.exitsOpen ? "Вы снова в рейде. Все Окна открыты." : "Вы снова в рейде.", 8); first = false;
+        }
+        /// <summary>Игра по сети закончилась: дальше меню.</summary>
+        void Offline(string why) { net = null; hold = 0; busy = false; load.Show(false); ses = local; netWhy = why; Title(null); if (why != null) sfx.Ui("no"); }
         /// <summary>Прерванный рейд, который ждёт решения игрока.</summary>
         public RaidInfo Broken => ses.raid;
         /// <summary>Возвращает в прерванный рейд. Он стоит на паузе, пока игрок не нажмёт «Продолжить».</summary>
         public void Resume() { if (!busy) StartCoroutine(Go("Возвращаемся в рейд", () => Send("resume"), () => { if (Raid == null) return; hud.Say("window", Raid.exitsOpen ? "Вы снова в рейде. Все Окна открыты." : "Вы снова в рейде.", 8); settle = 1; screens.Open("pause"); })); }
         /// <summary>Отказ от прерванного рейда: смерть в Периметре и бар без вещей.</summary>
         public void Abandon() { if (!busy) StartCoroutine(Go("Открываем бар", () => Send("abandon"), () => hud.Say("siren", "Из рейда вы не вернулись. Снаряжение и добыча пропали, схрон цел.", 10, "bad"))); }
-        void OnApplicationQuit() { if (server == null) return; if (busy) store.Flush(); else server.Shutdown(); }
+        void OnApplicationQuit()
+        {
+            if (server == null) return; bool own = busy && net == null; if (net != null) { net.Quit(); System.Threading.Thread.Sleep(150); } // прощание успевает уйти, и сервер не ждёт пропавшего
+            if (own) store.Flush(); else server.Shutdown();
+        }
         void Warn() { if (store is FileStore f && f.Error != null && f.Error != warned) { warned = f.Error; Say(f.Error); } }
         /// <summary>Показывает комнату, в которой сейчас игрок.</summary>
-        void Enter()
+        void Enter() { if (bot?.weather != null && Raid != null) Room.map.weather = bot.weather; view.Load(Room); Begin(); }
+        void Begin()
         {
-            inMenu = false; if (bot?.weather != null && Raid != null) Room.map.weather = bot.weather;
-            view.Load(Room); hud.Load(Room); sfx.Ambient(Room.map.weather); hud.root.Show(true); yaw = Me.yaw; pitch = U.Clamp(Me.pitch, -1.48, 1.48); acc = 0; finish = null; tap = hop = aimOn = runOn = skipAim = false; stance.Stand(); leanOn = 0; kickP = kickY = climbP = climbY = 0; sway = default;
+            inMenu = false; played = net == null; hud.Load(Room); sfx.Ambient(Room.map.weather); hud.root.Show(true); yaw = Me.yaw; pitch = U.Clamp(Me.pitch, -1.48, 1.48); acc = 0; finish = null; tap = hop = aimOn = runOn = skipAim = false; stance.Stand(); leanOn = 0; kickP = kickY = climbP = climbY = 0; sway = default;
         }
         IEnumerator Go(string title, Func<Res> fn, Action after = null)
         {
-            busy = true; screens.Close(); hud.root.Show(false); tip.text = Data.tips[UnityEngine.Random.Range(0, Data.tips.Count)]; load.Q<Label>().text = title; load.Show(true); yield return null; yield return null;
+            Wait(title); yield return null; yield return null;
             var sw = System.Diagnostics.Stopwatch.StartNew(); var job = Task.Run(fn); while (!job.IsCompleted) yield return null; if (job.IsFaulted) Debug.LogException(job.Exception.InnerException ?? job.Exception); long ms = sw.ElapsedMilliseconds;
             bool ok = !job.IsFaulted && job.Result.ok; if (ok) { Enter(); yield return null; Debug.Log($"S20: {title}: карта {ms} мс, сцена {sw.ElapsedMilliseconds - ms} мс"); } else { hud.root.Show(true); Say(job.IsFaulted ? "Не удалось собрать карту" : job.Result.msg); }
             load.Show(false); busy = false; if (ok) { if (job.Result.msg != null) Say(job.Result.msg); after?.Invoke(); }
@@ -85,7 +136,7 @@ namespace S20.Client
         public void Play(bool fresh = false) { if (!busy) StartCoroutine(Go("Открываем бар", () => fresh ? Send("reset") : Res.Ok(), Welcome)); }
         void Welcome() { if (Me.p.raids == 0) hud.Say("window", "Это бар «Дублёр». Торговцы у стен, гермодверь в рейд за вашей спиной.", 9); }
         public void ToRaid() { if (!busy) StartCoroutine(Go("Собираем город по памяти", () => Send("raid"), Hello)); }
-        public void ToBar() { if (!busy) StartCoroutine(Go("Возвращаемся в бар", () => Send("leave"))); }
+        public void ToBar() { if (net != null) Ask(new Cmd { t = "leave" }, null); else if (!busy) StartCoroutine(Go("Возвращаемся в бар", () => Send("leave"))); }
         void Hello()
         {
             var m = Room.map; if (Raid.marks.Count > 0) hud.Say("quest", "Место наряда отмечено на карте.", 10); hud.Say("window", "Окна без рюкзака и без брони открыты сразу. Остальные откроются через пять минут.", 10);
@@ -95,50 +146,58 @@ namespace S20.Client
         /* ---------- Команды ---------- */
         public Res Do(Cmd c, bool quiet = false)
         {
-            var r = server.Command(ME, c);
+            var r = net != null ? net.Do(c) : server.Command(ME, c);
             if (r.ok) { if (c.t == "move" || c.t == "drop" || c.t == "bind" || c.t == "split" || c.t == "unload") sfx.Ui("move"); } else if (!quiet && r.msg != null) Say(r.msg);
             Warn(); if (screens.IsOpen) screens.Draw(); return r;
+        }
+        /// <summary>Команда, исход которой решает сервер: крафт, запись в рейд. В одиночной игре ответ приходит сразу, в общей через время пути.</summary>
+        public void Ask(Cmd c, Action<Res> f, bool quiet = false)
+        {
+            if (net == null) { var q = Do(c, quiet); f?.Invoke(q); return; }
+            net.Ask(c, r => { if (!r.ok && !quiet && r.msg != null) Say(r.msg); if (screens.IsOpen) screens.Draw(); f?.Invoke(r); });
         }
         public void Say(string t, bool bad = true) { hud.Msg(t, bad); if (bad) sfx.Ui("no"); }
         public void CloseUi()
         {
             var n = screens.name; if (n == "summary" || n == "menu") return; if (n == "settings") { screens.Back(); return; }
-            if (Me.open != null) server.Command(ME, new Cmd { t = "close" }); screens.Close();
+            Shut(); screens.Close();
         }
-        public void OpenUi(string n, object arg = null) { if (n != "inv" && Me.open != null) server.Command(ME, new Cmd { t = "close" }); screens.Open(n, arg); }
-        public void Act(string a, string slot = null, int i = 0) => server.Command(ME, new Cmd { t = "action", a = a, slot = slot, i = i });
-        public void Interact()
+        void Shut() { if (Me.open == null) return; var c = new Cmd { t = "close" }; if (net != null) net.Do(c); else server.Command(ME, c); }
+        public void OpenUi(string n, object arg = null) { if (n != "inv") Shut(); screens.Open(n, arg); }
+        public void Act(string a, string slot = null, int i = 0) { if (net != null) net.Act(a, slot, i); else server.Command(ME, new Cmd { t = "action", a = a, slot = slot, i = i }); }
+        public void Interact() { if (net != null) net.Interact(Used); else Used(server.Command(ME, new Cmd { t = "interact" })); }
+        void Used(Res r)
         {
-            var r = server.Command(ME, new Cmd { t = "interact" }); if (r.msg != null) { Say(r.msg); return; } if (r.open) { screens.Open("inv"); return; }
+            if (r.msg != null) { Say(r.msg); return; } if (r.open) { if (screens.name == null || screens.name == "inv") screens.Open("inv"); else Shut(); return; } if (screens.IsOpen) return;
             var a = r.act?.act; if (a == null) return; if (a.kind == "trader") screens.Open("trade", a.id); else if (a.kind == "patron") screens.Open("patron", a.i); else screens.Open(a.kind == "bench" ? "craft" : a.kind == "stash" ? "inv" : a.kind);
         }
 
         /* ---------- Кадр ---------- */
         void Update()
         {
-            float dt = Mathf.Min(.1f, Time.deltaTime); bot?.Think(dt); if (!Auto && !busy) Keys(); Fit(); Mouse();
+            float dt = Mathf.Min(.1f, Time.deltaTime); if (net != null) NetFrame(); bot?.Think(dt); if (!busy) { if (!Auto) Keys(); } else if (net != null && In.Down(KeyCode.Escape)) ToMenu(); Fit(); Mouse();
             if (busy) { hud.Toasts(dt); In.EndFrame(); return; }
             var me = Me; if (inMenu) { view.Title(dt); sfx.Update(dt, me, yaw, view.Shown, true); hud.Toasts(dt); In.EndFrame(); return; }
-            var i = me.input; bool ui = screens.IsOpen, still = screens.name == "pause" || screens.name == "settings";
+            var i = me.input; bool ui = screens.IsOpen, still = net == null && (screens.name == "pause" || screens.name == "settings"); // общий рейд на паузу не встаёт
             if (!Auto) Read(i, ui, dt); Recoil(still ? 0 : dt, me); i.yaw = yaw + sway.x; i.pitch = U.Clamp(pitch + sway.y, -1.5, 1.5); if (!still) Step(dt, me, i, ui); if (Me != me) { In.EndFrame(); return; }
             if (finish != null && screens.name != "summary" && (finishT -= dt) <= 0) screens.Open("summary", finish);
             // После возврата в рейд правила стоят на паузе, но камера, крыши и показания успевают занять свои места
-            bool calm = still && settle <= 0; settle -= dt; view.Render(calm ? .0001f : dt, me, i.yaw, i.pitch, still ? 1 : acc / GameServer.TICK); sfx.Update(dt, me, yaw, Room, still, view.playerStep >= 0);
-            hud.Frame(me, yaw, view, calm ? 0 : dt); hud.Toasts(dt); screens.MapTick();
+            bool calm = still && settle <= 0; settle -= dt; view.Render(calm ? .0001f : dt, me, i.yaw, i.pitch, still || Frozen ? 1 : acc / GameServer.TICK); sfx.Update(dt, me, yaw, Room, still, view.playerStep >= 0);
+            hud.Frame(me, yaw, view, calm ? 0 : dt); hud.Net(net, Room, dt); hud.Toasts(dt); screens.MapTick();
             // Окна следят за тем, что меняется без участия игрока
-            if (++tick % 12 == 0) { Warn(); var s = screens.name == "inv" ? $"{me.open?.id}|{me.open?.stamp}|{me.use?.id}|{Math.Round((me.st?.weight ?? 0) * 10)}|{string.Join(",", me.p.equip.Values.Select(q => q?.uid))}" : screens.name == "craft" ? "e" + Math.Floor(me.p.EnergyNow(U.Now())) : ""; if (s != stamp) { stamp = s; if (s != "") screens.Draw(); } }
+            if (++tick % 12 == 0) { Warn(); var s = screens.name == "inv" ? $"{me.open?.id}|{me.open?.stamp}|{me.use?.id}|{Math.Round((me.st?.weight ?? 0) * 10)}|{string.Join(",", me.p.equip.Values.Select(q => q?.uid))}" : screens.name == "craft" ? "e" + Math.Floor(me.p.EnergyNow(U.Now())) : ""; if (net != null && ui) s += $"|{net.world.version}|{(screens.name == "exit" ? net.queue.at : 0)}"; if (s != stamp) { stamp = s; if (s != "") screens.Draw(); } }
             In.EndFrame();
         }
         void Mouse()
         {
             var want = bot != null || screens.IsOpen || inMenu || busy || !Focus ? CursorLockMode.None : CursorLockMode.Locked; if (Cursor.lockState != want) Cursor.lockState = want;
-            bool show = want == CursorLockMode.None && !busy; if (Cursor.visible != show) Cursor.visible = show;
+            bool show = want == CursorLockMode.None && (!busy || net != null); if (Cursor.visible != show) Cursor.visible = show;
         }
         /// <summary>Шаги правил по 1/60 секунды и разбор событий.</summary>
         void Step(float dt, Player me, PlayerInput i, bool ui)
         {
-            if (bot != null && bot.freeze) return; acc += dt; int n = 0;
-            while (acc >= GameServer.TICK && n++ < 6) { server.Tick(GameServer.TICK); acc -= GameServer.TICK; tap = hop = false; if (!Auto) { i.fire = !ui && In.Get(Bind.Fire); i.jump = !ui && In.Get(Bind.Jump); } }
+            if (bot != null && bot.freeze || Frozen) { acc = 0; return; } acc += dt; int n = 0; double clock = Time.realtimeSinceStartupAsDouble;
+            while (acc >= GameServer.TICK && n++ < 6) { if (net != null) net.Tick(clock); else server.Tick(GameServer.TICK); acc -= GameServer.TICK; tap = hop = false; if (!Auto) { i.fire = !ui && In.Get(Bind.Fire); i.jump = !ui && In.Get(Bind.Jump); } }
             if (n >= 6) acc = 0;
             foreach (var e in Room.events.ToArray())
             {
@@ -171,8 +230,8 @@ namespace S20.Client
         }
         void Keys()
         {
-            if (screens.Capture()) return; bool K(Bind b) => In.Down(b); var n = screens.name; bool esc = In.Down(KeyCode.Escape) || K(Bind.Pause);
-            if (inMenu) { if (n == "menu") { if (In.Down(KeyCode.Return) || In.Down(KeyCode.KeypadEnter)) screens.Enter(); else if (esc) screens.Open("menu"); } else if (esc) screens.Back(); return; }
+            if (screens.Capture()) return; bool K(Bind b) => In.Down(b); var n = screens.name; bool esc = In.Down(KeyCode.Escape) || !screens.Typing && K(Bind.Pause);
+            if (inMenu) { if (n == "menu") { if (In.Down(KeyCode.Return) || In.Down(KeyCode.KeypadEnter)) screens.Enter(); else if (esc) screens.Back(); } else if (esc) screens.Back(); return; }
             if (n == "summary") { if (In.Down(KeyCode.Return) || In.Down(KeyCode.KeypadEnter)) ToBar(); return; }
             if (esc) { if (n != null) CloseUi(); else screens.Open("pause"); return; }
             if (n == "pause" || n == "settings") return; if (n == null && !Focus && !Me.dead) { screens.Open("pause"); return; }

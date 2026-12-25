@@ -1,0 +1,7 @@
+# В Linux и Docker скрипт с концами строк Windows не запустится
+*.sh text eol=lf
+Server/deploy/* text eol=lf
+Server/deploy/*.bat text eol=crlf
+Server/Dockerfile text eol=lf
+docker-compose.yml text eol=lf
+.dockerignore text eol=lf
