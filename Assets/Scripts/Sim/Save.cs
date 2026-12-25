@@ -38,7 +38,7 @@ namespace S20.Sim
         {
             if (it == null) { w.Str(null); return; }
             w.Open('{').Key("id").Str(it.id).Key("n").Num(it.n).Key("x").Num(it.x).Key("y").Num(it.y).Key("r").Num(it.r);
-            if (w.uids) w.Key("u").Str(it.uid); if (it.mag > 0 && !w.noMag) w.Key("mag").Num(it.mag).Key("magId").Str(it.magId); if (it.hid) w.Key("hid").Num(1); if (it.fold) w.Key("fold").Num(1); if (it.mods != null) { w.Key("mods"); Write(w, it.mods); }
+            if (w.uids) w.Key("u").Str(it.uid); if (it.magId != null && !w.noMag) { if (it.mag > 0) w.Key("mag").Num(it.mag); w.Key("magId").Str(it.magId); } if (it.hid) w.Key("hid").Num(1); if (it.fold) w.Key("fold").Num(1); if (it.mods != null) { w.Key("mods"); Write(w, it.mods); }
             if (it.grid != null) { w.Key("items"); Write(w, it.grid); }
             w.Close('}');
         }
@@ -93,7 +93,7 @@ namespace S20.Sim
         {
             string id = j?.S("id"); if (id == null || !Data.items.TryGetValue(id, out var d)) return null;
             var it = new Item(id, U.Clamp(j.I("n", 1), 1, d.stack)) { x = j.I("x"), y = j.I("y"), r = j.I("r") != 0 ? 1 : 0, hid = j.I("hid") != 0 }; string m = j.S("magId");
-            if (d.cat == "weapon") it.mods = Mods.Read(d, j["mods"]); if (m != null && Data.items.ContainsKey(m) && d.mag > 0) { it.mag = U.Clamp(j.I("mag"), 0, it.gun.mag); it.magId = it.mag > 0 ? m : null; }
+            if (d.cat == "weapon") it.mods = Mods.Read(d, j["mods"]); if (m != null && Data.items.ContainsKey(m) && d.mag > 0) { it.mag = U.Clamp(j.I("mag"), 0, it.gun.mag); it.magId = m; }
             if (it.grid != null) { ReadGrid(it.grid, j["items"]); it.fold = j.I("fold") != 0 && it.CanFold; }
             it.uid = j.S("u") ?? it.uid; return it;
         }

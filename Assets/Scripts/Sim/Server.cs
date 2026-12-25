@@ -107,8 +107,8 @@ namespace S20.Sim
             }
             return Res.Err("Неизвестная команда " + c.t);
         }
-        /// <summary>Нажатие кнопки: перезарядка, смена оружия, быстрый слот, отмена.</summary>
-        internal static void Act(Room room, Player me, string a, string slot, int i) { if (a == "reload") room.StartReload(me); else if (a == "slot") room.SelectSlot(me, slot); else if (a == "quick") room.UseQuick(me, i); else if (a == "cancel") room.CancelUse(me); }
+        /// <summary>Нажатие кнопки: перезарядка, выбор патронов по рангу, смена оружия, быстрый слот, отмена.</summary>
+        internal static void Act(Room room, Player me, string a, string slot, int i) { if (a == "reload") room.StartReload(me); else if (a == "ammo") { if (room.Weapon(me) is { } w && w.d.cat == "weapon" && i > 0) room.StartReload(me, "ammo" + w.d.cal + "_" + i); } else if (a == "slot") room.SelectSlot(me, slot); else if (a == "quick") room.UseQuick(me, i); else if (a == "cancel") room.CancelUse(me); }
         /// <summary>Убирает пустые кучи. Кто в них копался, видит, что там ничего не осталось.</summary>
         static void Cleanup(Room room)
         {

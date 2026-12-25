@@ -148,26 +148,41 @@ namespace S20.Sim
         /// <summary>За сколько секунд предмет оказывается в руках после выбора слота.</summary>
         public static double DrawTime(Item it) => it.d.cat == "weapon" ? it.gun.draw : 0.4;
 
-        public void StartReload(Player pl)
+        /// <summary>Перезарядка. id: какие патроны выбрал игрок; выбор меняет тип и при полном магазине. Без него тип подбирается сам.</summary>
+        public void StartReload(Player pl, string id = null)
         {
-            var it = Weapon(pl); if (pl.dead || it == null || it.d.cat != "weapon" || pl.reload != null || pl.climb != null || it.mag >= it.gun.mag) return;
-            string best = PickAmmo(pl, it);
+            var it = Weapon(pl); if (pl.dead || it == null || it.d.cat != "weapon" || pl.climb != null) return; bool full = it.mag >= it.gun.mag; string best = id;
+            if (id == null) { if (pl.reload != null || full) return; best = PickAmmo(pl, it); }
+            // Выбрали то, чем магазин уже полон: начатая замена отменяется
+            else if (full && it.magId == id) { pl.reload = null; return; } else if (pl.reload?.ammo == id || Inv.Count(pl.p.Bags(), o => o.id == id) == 0) return;
             if (best == null) { if (pl.dryT <= 0) { Emit(new Ev { t = "noammo", who = pl.id }); pl.dryT = 1.2; } return; }
             pl.reload = new ReloadState { total = it.gun.reload, ammo = best }; CancelUse(pl); Emit(new Ev { t = "reload", who = pl.id, x = pl.x, y = pl.y, dur = it.gun.reload });
         }
-        /// <summary>Тот же тип, что в магазине, если он есть в сумке; иначе лучший из имеющихся.</summary>
+        /// <summary>Из чего игрок может выбрать: типы патронов в сумках и тот, что заряжен. По возрастанию ранга, n считает только сумки.</summary>
+        public static List<(string id, int n)> AmmoFor(Player pl)
+        {
+            var list = new List<(string, int)>(); var it = pl.p.equip[pl.active]; if (it == null || it.d.cat != "weapon") return list; var g = pl.p.Bags();
+            for (int t = 1; t <= 5; t++) { string id = "ammo" + it.d.cal + "_" + t; int n = Inv.Count(g, o => o.id == id); if (n > 0 || it.mag > 0 && it.magId == id) list.Add((id, n)); } return list;
+        }
+        /// <summary>Тип, который заряжали последним, пока он есть в сумке; иначе лучший из имеющихся.</summary>
         static string PickAmmo(Player pl, Item it)
         {
-            var g = pl.p.Bags(); if (it.mag > 0 && it.magId != null && Inv.Count(g, o => o.id == it.magId) > 0) return it.magId;
+            var g = pl.p.Bags(); if (it.magId != null && Inv.Count(g, o => o.id == it.magId) > 0) return it.magId;
             for (int t = 5; t > 0; t--) { string id = "ammo" + it.d.cal + "_" + t; if (Inv.Count(g, o => o.id == id) > 0) return id; }
             return null;
         }
         void FinishReload(Player pl)
         {
-            var it = Weapon(pl); var g = pl.p.Bags(); string id = pl.reload.ammo;
+            var it = Weapon(pl); var g = pl.p.Bags(); string id = pl.reload.ammo; if (Inv.Count(g, o => o.id == id) == 0) { pl.reload = null; return; } // патроны успели выложить
             if (mirror) { int was = it.magId == id ? it.mag : 0; it.mag = Math.Min(it.gun.mag, was + Inv.Count(g, o => o.id == id)); it.magId = id; pl.reload = null; return; } // сумку пересчитает сервер
-            if (it.magId != id && it.mag > 0) { Inv.Give(g, it.magId, it.mag); it.mag = 0; }
-            int need = it.gun.mag - it.mag, left = Inv.Consume(g, id, need); it.mag += need - left; it.magId = id; pl.reload = null;
+            string old = it.magId; int back = old != id ? it.mag : 0; it.mag -= back; int need = it.gun.mag - it.mag, left = Inv.Consume(g, id, need); it.mag += need - left; it.magId = id; pl.reload = null;
+            if (back > 0 && (back = Inv.Give(g, old, back)) > 0) Spill(pl, old, back);
+        }
+        /// <summary>Прежние патроны не поместились в сумки: в рейде они падают рядом, в баре уходят в схрон, а если и там тесно, возвращаются деньгами.</summary>
+        void Spill(Player pl, string id, int n)
+        {
+            var d = Data.items[id]; if (kind == "bar") pl.p.money += Inv.Give(pl.p.stash, id, n) * d.price; else for (int left = n; left > 0; left -= d.stack) DropNear(pl, new Item(id, Math.Min(d.stack, left)));
+            Emit(new Ev { t = "spill", who = pl.id, id = id, n = n, x = pl.x, y = pl.y });
         }
         public void UseQuick(Player pl, int i) { if (pl.dead || i < 0 || i >= pl.p.Derive(pl.buffs).quick || i >= pl.p.quick.Length) return; if (pl.p.quick[i] != null) UseItem(pl, pl.p.quick[i]); }
         /// <summary>Начинает применять вещь. it и cont заданы, когда игрок выбрал стопку в сетке: своей, ящика или тела.</summary>

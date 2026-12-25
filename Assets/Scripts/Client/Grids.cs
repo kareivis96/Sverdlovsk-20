@@ -104,6 +104,15 @@ namespace S20.Client
         public void Cancel() { press = null; if (drag == null) return; drag.e.RemoveFromClassList("lift"); drag = null; ghost?.RemoveFromHierarchy(); foot?.RemoveFromHierarchy(); tag?.RemoveFromHierarchy(); foreach (var q in drops) { q.e.RemoveFromClassList("ok"); q.e.RemoveFromClassList("no"); } }
         public void Rotate() { if (drag == null) return; rot = rot != 0 ? 0 : 1; Hint(); }
 
+        /// <summary>Клавиша быстрого слота над вещью: кладёт её в этот слот, а из ящика или схрона ещё и забирает. false, если под курсором нет вещи.</summary>
+        public bool ToQuick(int i)
+        {
+            if (drag != null || menu != null || root.panel == null) return false; var p = In.fake != null ? at : RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y)); if (!(Find(root.panel.Pick(p)) is { } r) || r.it.hid || r.from.c == "shop") return false;
+            var d = r.d; string key = In.Name(Bind.Quick1 + i); int have = Math.Min(Profile.QUICK_MAX, app.Me.st?.quick ?? 1); if (d.cat != "med" && d.cat != "food") { app.Say("В быстрый слот кладут только лекарства и еду"); return true; } if (i >= have) { app.Say($"Слот {key} закрыт: с этим костюмом открыто слотов: {have}"); return true; }
+            bool deal = mode != null; if (!deal && (r.from.c == "loot" || r.from.c == "stash")) { var got = app.Do(new Cmd { t = "move", from = r.from, to = new Loc { c = "bags" } }, true); if (!got.ok) { app.Say(got.msg); return true; } }
+            if (app.Do(new Cmd { t = "bind", i = i, id = d.id }).ok && deal) app.Say($"{d.name}: быстрый слот {key}", false); return true;
+        }
+
         /// <summary>Куда предмет уходит по Ctrl+клику.</summary>
         public void Fast(Ref r)
         {

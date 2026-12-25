@@ -271,7 +271,7 @@ namespace S20.Sim.Net
         }
 
         /* ---------- Рассылка ---------- */
-        static readonly HashSet<string> OWN = new HashSet<string> { "pickup", "note", "quest", "kill", "closeloot", "reveal", "noammo", "dry", "exit", "finish" };
+        static readonly HashSet<string> OWN = new HashSet<string> { "pickup", "note", "quest", "kill", "closeloot", "reveal", "noammo", "dry", "exit", "finish", "spill" };
         static readonly HashSet<string> GUESSED = new HashSet<string> { "shot", "jump", "land", "climb", "swap", "slash", "reload", "use", "unuse", "dry", "noammo", "drop" };
         static readonly HashSet<string> NEAR = new HashSet<string> { "hit", "growl", "spotted", "burnin", "zap", "jump", "land", "climb", "swap", "slash", "reload", "use", "unuse", "open", "drop" };
         void Events(Place p)

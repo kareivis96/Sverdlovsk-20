@@ -209,6 +209,16 @@ namespace S20.Tests
             // Погиб, вернулся в бар и собрал тот же комплект
             w.Hall(a).Damage(w.Real(a), 999, new Hurt { kind = "burn" }); w.Run(1); a.n.Ask(new Cmd { t = "leave" }, null); w.Bar(a); w.Run(1); Assert.IsNull(a.Me.p.equip["w1"]); A = w.Real(a); A.p.money = 500000; Inv.Give(A.p.stash, "m4_3"); w.Run(1); a.said.Clear(); r = null; a.n.Ask(new Cmd { t = "set.wear", i = 0 }, q => r = q); w.Run(1); Assert.IsTrue(r.ok, r.msg); Assert.AreEqual("m4_3", a.Me.p.equip["w1"].id); Assert.AreEqual("holo_2", a.Me.p.equip["w1"].mods[3]); StringAssert.Contains("Не хватает", r.msg); Assert.AreEqual(Bag(w.Real(a).p), Bag(a.Me.p)); Assert.AreEqual(w.Real(a).p.money, a.Me.p.money, 1e-6);
         }
+        [Test] public void N17_Выбор_патронов_через_сервер()
+        {
+            var w = new World(5, Village) { lag = 0.1 }; var a = w.Join("Аня"); var b = w.Join("Боря"); w.Bar(a, b); var A = w.Real(a); A.p.equip["w1"] = new Item("ak74_3") { mag = 30, magId = "ammo545_1" }; foreach (var g in A.p.Bags()) g.items.Clear(); Inv.Give(A.p.Bags(), "ammo545_3", 40); Inv.Give(A.p.Bags(), "ammo545_1", 30); w.Run(1.5); w.ToRaid(a, b); Quiet(w, a); w.Run(1); a.n.Act("slot", "w1"); w.Run(1);
+            (int, string) Mag(Player p) => (p.p.equip["w1"].mag, p.p.equip["w1"].magId); int fix = a.M.fixes; a.n.Act("ammo", null, 3); w.Run(0.1); Assert.AreEqual("ammo545_3", a.Me.reload?.ammo, "клиент не ждёт ответа"); w.Run(4); A = w.Real(a); Assert.AreEqual((30, "ammo545_3"), Mag(A)); Assert.AreEqual(Mag(A), Mag(a.Me)); Assert.AreEqual(Bag(A.p), Bag(a.Me.p)); Assert.AreEqual(60, Inv.Count(a.Me.p.Bags(), o => o.id == "ammo545_1"));
+            // Расстрелял магазин: автоматическая перезарядка берёт выбранный тип, потом то, что осталось. Клиент и сервер согласны
+            var kinds = new HashSet<string>(); a.think = c => { c.I.fire = true; c.I.pitch = 1; if (c.Me.reload != null) kinds.Add(c.Me.reload.ammo); }; w.Run(14); a.think = c => c.I.fire = false; w.Run(4); CollectionAssert.AreEquivalent(new[] { "ammo545_3", "ammo545_1" }, kinds); Assert.AreEqual(Mag(w.Real(a)), Mag(a.Me)); Assert.AreEqual(Bag(w.Real(a).p), Bag(a.Me.p)); Assert.LessOrEqual(a.M.fixes - fix, 3, a.M.lastFix);
+            // Сумки забиты: прежние патроны падают рядом, об этом узнаёт только их хозяин, а кучу видят оба
+            A = w.Real(a); foreach (var g in A.p.Bags()) g.items.Clear(); A.p.equip["w1"].mag = 30; A.p.equip["w1"].magId = "ammo545_1"; Inv.Give(A.p.Bags(), "ammo545_5", 35); while (Inv.Give(A.p.Bags(), "nails") == 0) { } w.Run(1.5); a.seen.Clear(); b.seen.Clear(); a.n.Act("ammo", null, 5); w.Run(5); Assert.AreEqual((30, "ammo545_5"), Mag(a.Me)); Assert.AreEqual(30, a.seen.Single(e => e.t == "spill").n); Assert.IsFalse(b.seen.Any(e => e.t == "spill"));
+            foreach (var c in new[] { a, b }) Assert.AreEqual(30, c.R.conts.Where(o => o.type == "ground").Sum(o => o.grid.items.Where(q => q.id == "ammo545_1").Sum(q => q.n)), c.name); Assert.AreEqual(Bag(w.Real(a).p), Bag(a.Me.p));
+        }
         [Test] public void N15_Меню_разработчика_на_сервере()
         {
             // Без ключа сервер отказывает и ничего не меняет

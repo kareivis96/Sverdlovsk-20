@@ -8,7 +8,7 @@ namespace S20.Sim.Net
     public static class Net
     {
         /// <summary>Меняется вместе с форматом сообщений или правилами: старый клиент к новому серверу не подключится.</summary>
-        public const int VERSION = 3, PORT = 7979, SEATS = 6, NICK_MIN = 2, NICK_MAX = 16;
+        public const int VERSION = 4, PORT = 7979, SEATS = 6, NICK_MIN = 2, NICK_MAX = 16;
         /// <summary>Снимок мира уходит раз в столько тактов. Чужие фигуры показываются с отставанием LAG секунд, чтобы потерянный снимок не дёргал картинку.</summary>
         public const int SNAP_EVERY = 2; public const double LAG = 0.1, BACK_MAX = 0.4;
         /// <summary>Сколько частей в Part.</summary>
@@ -54,7 +54,7 @@ namespace S20.Sim.Net
     {
         public uint seq; public float yaw, pitch, view; public sbyte mx, my, lean; public byte keys, act; /// <summary>Через сколько двухсотых секунды после view этот шаг сделает сервер, по оценке клиента.</summary>
         public byte lead;
-        public const int SIZE = 18, RELOAD = 2, CANCEL = 3, SLOT = 4, QUICK = 10;
+        public const int SIZE = 18, RELOAD = 2, CANCEL = 3, SLOT = 4, QUICK = 10, AMMO = 20;
         public static Inp From(PlayerInput i, uint seq, int act, double view, double lead)
         {
             sbyte C(double v) => (sbyte)Math.Round(U.Clamp(v, -1, 1) * 100);
@@ -67,9 +67,9 @@ namespace S20.Sim.Net
         internal static void Step(Room room, Player pl, in Inp i, double dt)
         {
             i.To(pl.input); pl.view = i.view; pl.lead = Math.Min(70, (int)i.lead) / 200.0; if (i.act == RELOAD) Rules.Act(room, pl, "reload", null, 0); else if (i.act == CANCEL) Rules.Act(room, pl, "cancel", null, 0);
-            else if (i.act >= SLOT && i.act < SLOT + 3) Rules.Act(room, pl, "slot", Net.Slot(i.act - SLOT), 0); else if (i.act >= QUICK && i.act < QUICK + Profile.QUICK_MAX) Rules.Act(room, pl, "quick", null, i.act - QUICK); room.StepPlayer(pl, dt);
+            else if (i.act >= SLOT && i.act < SLOT + 3) Rules.Act(room, pl, "slot", Net.Slot(i.act - SLOT), 0); else if (i.act >= QUICK && i.act < QUICK + Profile.QUICK_MAX) Rules.Act(room, pl, "quick", null, i.act - QUICK); else if (i.act > AMMO && i.act <= AMMO + 5) Rules.Act(room, pl, "ammo", null, i.act - AMMO); room.StepPlayer(pl, dt);
         }
-        public static int Code(string a, string slot, int i) => a == "reload" ? RELOAD : a == "cancel" ? CANCEL : a == "slot" ? SLOT + Net.Slot(slot) : a == "quick" ? QUICK + i : 0;
+        public static int Code(string a, string slot, int i) => a == "reload" ? RELOAD : a == "cancel" ? CANCEL : a == "slot" ? SLOT + Net.Slot(slot) : a == "quick" ? QUICK + i : a == "ammo" ? AMMO + i : 0;
     }
 
     /// <summary>Всё состояние игрока, которое клиент считает сам, не дожидаясь ответа. Сервер возвращает своё, и при расхождении клиент начинает с него.</summary>
@@ -92,7 +92,7 @@ namespace S20.Sim.Net
             o.shots = p.shots; o.flags = (p.air ? AIR : 0) | (p.held ? HELD : 0) | (p.queued ? QUEUED : 0) | (p.jumped ? JUMPED : 0) | (p.hop ? HOP : 0) | (p.sprint ? SPRINT : 0) | Net.Slot(p.active) * ACTIVE;
             if (p.climb is { } c) { o.flags |= CLIMB | (c.over ? OVER : 0); o.ct = c.t; o.cT = c.T; o.x0 = c.x0; o.y0 = c.y0; o.z0 = c.z0; o.x1 = c.x1; o.y1 = c.y1; o.top = c.top; o.dx = c.dx; o.dy = c.dy; o.ex = c.ex; o.ey = c.ey; }
             if (p.reload is { } l) { o.flags |= RELOAD; o.lt = l.t; o.lT = l.total; o.ammo = Net.Item(l.ammo); } if (p.use is { } u) { o.flags |= USE; o.ut = u.t; o.uT = u.total; o.use = Net.Item(u.id); o.uid = u.it?.uid; }
-            for (int i = 0; i < 2; i++) { var it = p.p.equip[i == 0 ? "w1" : "w2"]; o.mag[i] = it?.mag ?? 0; o.mid[i] = it != null && it.mag > 0 ? Net.Item(it.magId) : 0xffff; }
+            for (int i = 0; i < 2; i++) { var it = p.p.equip[i == 0 ? "w1" : "w2"]; o.mag[i] = it?.mag ?? 0; o.mid[i] = Net.Item(it?.magId); }
             return o;
         }
         public void To(Player p)
@@ -101,7 +101,7 @@ namespace S20.Sim.Net
             bool F(int k) => (flags & k) != 0; p.shots = shots; p.air = F(AIR); p.held = F(HELD); p.queued = F(QUEUED); p.jumped = F(JUMPED); p.hop = F(HOP); p.sprint = F(SPRINT); p.active = Net.Slot(flags / ACTIVE & 3);
             p.climb = F(CLIMB) ? new ClimbState { t = ct, T = cT, x0 = x0, y0 = y0, z0 = z0, x1 = x1, y1 = y1, top = top, dx = dx, dy = dy, ex = ex, ey = ey, over = F(OVER) } : null;
             p.reload = F(RELOAD) ? new ReloadState { t = lt, total = lT, ammo = Net.Item(ammo) } : null; if (!F(USE)) p.use = null; else { string id = Net.Item(use); if (p.use == null || p.use.id != id) p.use = new UseState { id = id, it = Find(p, uid) }; p.use.t = ut; p.use.total = uT; }
-            for (int i = 0; i < 2; i++) { var it = p.p.equip[i == 0 ? "w1" : "w2"]; if (it == null) continue; it.mag = mag[i]; if (mag[i] > 0) it.magId = Net.Item(mid[i]); }
+            for (int i = 0; i < 2; i++) { var it = p.p.equip[i == 0 ? "w1" : "w2"]; if (it == null) continue; it.mag = mag[i]; it.magId = Net.Item(mid[i]); }
         }
         static Item Find(Player p, string uid) { if (uid == null) return null; foreach (var g in p.p.Bags()) if (g.Find(uid) is { } it) return it; return p.open?.grid.Find(uid); }
         /// <summary>Сошлось ли с тем, что получилось у клиента.</summary>

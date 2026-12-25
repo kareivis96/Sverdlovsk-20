@@ -34,7 +34,7 @@ namespace S20.Client
         public static readonly (string title, (Bind b, string name)[] list)[] GROUPS =
         {
             ("Движение", new[] { (Bind.Forward, "Вперёд"), (Bind.Back, "Назад"), (Bind.Left, "Влево"), (Bind.Right, "Вправо"), (Bind.Sprint, "Спринт"), (Bind.Jump, "Прыжок, перелезть"), (Bind.Crouch, "Присесть"), (Bind.LeanL, "Выглянуть влево"), (Bind.LeanR, "Выглянуть вправо"), (Bind.Look, "Осмотреться, удерживать") }),
-            ("Оружие", new[] { (Bind.Fire, "Огонь"), (Bind.Aim, "Целиться"), (Bind.Reload, "Перезарядка"), (Bind.Gun1, "Оружие 1"), (Bind.Gun2, "Оружие 2"), (Bind.Knife, "Нож"), (Bind.Next, "Следующее оружие"), (Bind.Prev, "Предыдущее оружие"), (Bind.Torch, "Фонарь"), (Bind.Laser, "ЛЦУ") }),
+            ("Оружие", new[] { (Bind.Fire, "Огонь"), (Bind.Aim, "Целиться"), (Bind.Reload, "Перезарядка, патроны"), (Bind.Gun1, "Оружие 1"), (Bind.Gun2, "Оружие 2"), (Bind.Knife, "Нож"), (Bind.Next, "Следующее оружие"), (Bind.Prev, "Предыдущее оружие"), (Bind.Torch, "Фонарь"), (Bind.Laser, "ЛЦУ") }),
             ("Быстрые слоты", new[] { (Bind.Quick1, "Слот 1"), (Bind.Quick2, "Слот 2"), (Bind.Quick3, "Слот 3"), (Bind.Quick4, "Слот 4"), (Bind.Quick5, "Слот 5"), (Bind.Quick6, "Слот 6") }),
             ("Вещи и окна", new[] { (Bind.Use, "Обыскать, взять, говорить, выйти"), (Bind.TakeAll, "Забрать всё при обыске"), (Bind.Rotate, "Повернуть вещь в сетке"), (Bind.Inv, "Вещи"), (Bind.Map, "Карта"), (Bind.Skills, "Ремесло"), (Bind.Journal, "Журнал"), (Bind.Pause, "Пауза"), (Bind.Dev, "Меню разработчика") }),
         };
@@ -52,7 +52,7 @@ namespace S20.Client
             }
         }
         /// <summary>Где действие слышит клавишу: 1 в игре, 2 в окнах, 3 везде. Одна клавиша может работать в игре и в окне по-разному.</summary>
-        static int Scope(Bind b) => b == Bind.TakeAll || b == Bind.Rotate ? 2 : b >= Bind.Inv ? 3 : 1;
+        static int Scope(Bind b) => b == Bind.TakeAll || b == Bind.Rotate ? 2 : b >= Bind.Inv || b >= Bind.Quick1 && b <= Bind.Quick6 ? 3 : 1;
         public void ResetCross() { var d = new Settings(null, true); foreach (var f in Fields) if (f.Name.StartsWith("cross")) f.SetValue(this, f.GetValue(d)); }
         /// <summary>Исходные значения без чтения сохранённых.</summary>
         Settings(string pre, bool blank) { this.pre = pre; }
@@ -120,6 +120,8 @@ namespace S20.Client
         };
         public static string Name(KeyCode k) => NAME.TryGetValue(k, out var s) ? s : k >= KeyCode.Alpha0 && k <= KeyCode.Alpha9 ? (k - KeyCode.Alpha0) + "" : k >= KeyCode.Keypad0 && k <= KeyCode.Keypad9 ? "Num " + (k - KeyCode.Keypad0) : k.ToString();
         /// <summary>Подпись действия для подсказок: основная клавиша, а если её сняли, то запасная.</summary>
+        /// <summary>Клавиши быстрых слотов одной подписью: «4–9», а если их переназначили, то через пробел.</summary>
+        public static string QuickKeys() { var q = Enumerable.Range(0, S20.Sim.Profile.QUICK_MAX).Select(i => Bind.Quick1 + i).ToList(); return q.Select((b, i) => set.keys[b][0] == set.keys[q[0]][0] + i).All(o => o) ? Name(q[0]) + "–" + Name(q[q.Count - 1]) : string.Join(" ", q.Select(Name)); }
         public static string Name(Bind b) { var k = set.keys[b]; return Name(k[0] != KeyCode.None ? k[0] : k[1]); }
     }
 }

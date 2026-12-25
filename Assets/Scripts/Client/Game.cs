@@ -17,7 +17,7 @@ namespace S20.Client
     public sealed class Game : MonoBehaviour
     {
         public const string ME = "p1";
-        public GameServer server; public IStore store; public Session ses; public View view; public Hud hud; public Screens screens; public Sfx sfx; public Settings set; public Bot bot; public UIDocument doc;
+        public GameServer server; public IStore store; public Session ses; public View view; public Hud hud; public AmmoPick ammo; public Screens screens; public Sfx sfx; public Settings set; public Bot bot; public UIDocument doc;
         public double yaw, pitch; public bool inMenu, busy; Lib lib; double acc; bool tap, hop, aimOn, runOn, skipAim; readonly Stance stance = new Stance(); int leanOn;
         /// <summary>Отдача: сколько ещё осталось дать прицелу, на сколько он уже ушёл и должен вернуться, сколько прошло с выстрела. sway: дрожание рук в прицеле.</summary>
         double kickP, kickY, climbP, climbY, calmT; 
@@ -52,7 +52,7 @@ namespace S20.Client
             Ui.Fonts(); doc = gameObject.AddComponent<UIDocument>(); doc.panelSettings = panel = Instantiate(Resources.Load<PanelSettings>("UI/Panel"));
             var r = doc.rootVisualElement; r.styleSheets.Add(Resources.Load<StyleSheet>("UI/Game")); r.pickingMode = PickingMode.Ignore;
             r.style.position = Position.Absolute; r.style.left = r.style.right = r.style.top = r.style.bottom = 0; if (Ui.body) r.style.unityFontDefinition = new StyleFontDefinition(Ui.body);
-            hud = new Hud(r, set); screens = new Screens(this, r); tip = Ui.T("", "tip"); stop = Ui.Btn("Отмена", () => { if (net != null) ToMenu(); }, "sm"); load = Ui.Div("load", Ui.Plate("Собираем город по памяти"), tip, stop); load.Show(false); r.Add(load); r.Q(className: "toasts").BringToFront();
+            hud = new Hud(r, set); ammo = new AmmoPick(this); screens = new Screens(this, r); tip = Ui.T("", "tip"); stop = Ui.Btn("Отмена", () => { if (net != null) ToMenu(); }, "sm"); load = Ui.Div("load", Ui.Plate("Собираем город по памяти"), tip, stop); load.Show(false); r.Add(load); r.Q(className: "toasts").BringToFront();
         }
         /// <summary>Применяет и сохраняет настройки.</summary>
         (int w, int h, bool win) fit;
@@ -180,7 +180,7 @@ namespace S20.Client
         /* ---------- Кадр ---------- */
         void Update()
         {
-            float dt = Mathf.Min(.1f, Time.deltaTime); if (net != null) NetFrame(); bot?.Think(dt); if (!busy) { if (!Auto) Keys(); } else if (net != null && In.Down(KeyCode.Escape)) ToMenu(); Fit(); Mouse();
+            float dt = Mathf.Min(.1f, Time.deltaTime); if (net != null) NetFrame(); bot?.Think(dt); if (!busy) { if (!Auto) Keys(); } else if (net != null && In.Down(KeyCode.Escape)) ToMenu(); if (busy || inMenu || screens.IsOpen) ammo.Close(); Fit(); Mouse();
             if (busy) { hud.Toasts(dt); In.EndFrame(); return; }
             var me = Me; if (inMenu) { view.Title(dt); sfx.Update(dt, me, yaw, view.Shown, true); hud.Toasts(dt); In.EndFrame(); return; }
             var i = me.input; bool ui = screens.IsOpen, still = net == null && (screens.name == "pause" || screens.name == "settings"); // общий рейд на паузу не встаёт
@@ -249,9 +249,9 @@ namespace S20.Client
             if (esc) { if (n != null) CloseUi(); else screens.Open("pause"); return; }
             if (n == "pause" || n == "settings") return; if (n == null && !Focus && !Me.dead) { screens.Open("pause"); return; }
             foreach (var (k, p) in new[] { (Bind.Inv, "inv"), (Bind.Map, "map"), (Bind.Skills, "skills"), (Bind.Journal, "journal"), (Bind.Dev, "dev") }) if (K(k) && !screens.Typing && (p != "map" || Raid != null)) { if (n == p) CloseUi(); else if (!Me.dead) OpenUi(p); return; }
-            if (n != null) { if (screens.Typing) return; if (K(Bind.Rotate) && screens.grids.Dragging) screens.grids.Rotate(); else if (K(Bind.TakeAll) && n == "inv" && Me.open != null && Me.open.grid.items.Count > 0) screens.TakeAll(); else if (K(Bind.Use)) CloseUi(); return; }
+            if (n != null) { if (screens.Typing) return; if (K(Bind.Rotate) && screens.grids.Dragging) screens.grids.Rotate(); else if (K(Bind.TakeAll) && n == "inv" && Me.open != null && Me.open.grid.items.Count > 0) screens.TakeAll(); else if (Enumerable.Range(0, Profile.QUICK_MAX).Any(q => K(Bind.Quick1 + q) && screens.grids.ToQuick(q))) { } else if (K(Bind.Use)) CloseUi(); return; }
             if (K(Bind.Torch) && Raid != null && !Me.dead) { view.torchWant = !view.TorchOn; sfx.Ui("tap"); } if (K(Bind.Laser) && Raid != null && !Me.dead) { set.laser = !set.laser; set.Save(); sfx.Ui("tap"); }
-            if (K(Bind.Reload)) Act("reload"); if (K(Bind.Use)) { Interact(); return; }
+            bool picking = ammo.Tick(Time.deltaTime); if (K(Bind.Use)) { Interact(); return; } if (picking) return;
             if (K(Bind.Gun1)) Act("slot", "w1"); if (K(Bind.Gun2)) Act("slot", "w2"); if (K(Bind.Knife)) Act("slot", "knife");
             for (int q = 0; q < Profile.QUICK_MAX; q++) if (K(Bind.Quick1 + q)) Act("quick", null, q);
             int w = (K(Bind.Next) ? 1 : 0) - (K(Bind.Prev) ? 1 : 0); if (w == 0) return;
